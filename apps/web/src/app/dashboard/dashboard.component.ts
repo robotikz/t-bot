@@ -1,6 +1,54 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { Subscription, interval, startWith } from 'rxjs';
+
+interface OkxSignal {
+  type: 'PUMP' | 'DUMP';
+  instrument: string;
+  timestamp: number;
+  turnover: number;
+  volumeRatio: number;
+  priceChangePercent: number;
+  windowSeconds: number;
+}
+
+interface ApiEnvelope<T> {
+  data: T;
+}
+
+type ActivityType = 'SYSTEM' | 'TRADE_FLOW' | 'ANALYSIS' | 'FILTER' | 'SIGNAL';
+
+interface OkxActivityEvent {
+  timestamp: number;
+  type: ActivityType;
+  instrument?: string;
+  message: string;
+}
+
+interface OkxActivityCounters {
+  wsStatus: 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'ERROR';
+  receivedTrades: number;
+  activeInstruments: number;
+  pumpAlerts: number;
+  dumpAlerts: number;
+}
+
+interface OkxDetectionConfig {
+  windowSeconds: number;
+  minPriceChangePercent: number;
+  minVolumeRatio: number;
+  minTurnover: number;
+  minTradeCount: number;
+  baselineSamples: number;
+  cooldownMs: number;
+}
+
+interface OkxActivityPayload {
+  events: OkxActivityEvent[];
+  counters: OkxActivityCounters;
+  detection: OkxDetectionConfig | null;
+}
 
 @Component({
   selector: 'app-dashboard',
@@ -10,6 +58,91 @@ import { Component, OnInit } from '@angular/core';
     <section class="card">
       <h1>Trading Platform MVP</h1>
       <p>Backend status: {{ backendStatus }}</p>
+
+      <details class="dashboard-panel" open>
+        <summary><h2>OKX Live Activity</h2></summary>
+        <div class="panel-content activity-panel">
+
+      <p *ngIf="activityError" class="error">Failed to load OKX activity. Retrying…</p>
+
+      <div class="counters">
+        <span class="counter"><strong>WS</strong>: {{ activityCounters.wsStatus }}</span>
+        <span class="counter"><strong>Trades</strong>: {{ formatNumber(activityCounters.receivedTrades, 0) }}</span>
+        <span class="counter"><strong>Active Instruments</strong>: {{ formatNumber(activityCounters.activeInstruments, 0) }}</span>
+        <span class="counter"><strong>PUMP</strong>: {{ formatNumber(activityCounters.pumpAlerts, 0) }}</span>
+        <span class="counter"><strong>DUMP</strong>: {{ formatNumber(activityCounters.dumpAlerts, 0) }}</span>
+      </div>
+
+      <div *ngIf="detectionConfig as config; else noDetectionConfig" class="detection-settings" aria-label="PUMP and DUMP detection parameters">
+        <strong>Detection criteria</strong>
+        <span>Window: {{ config.windowSeconds }}s</span>
+        <span>PUMP: ≥ +{{ formatNumber(config.minPriceChangePercent, 4) }}%</span>
+        <span>DUMP: ≤ −{{ formatNumber(config.minPriceChangePercent, 4) }}%</span>
+        <span>Turnover ratio: ≥ {{ formatNumber(config.minVolumeRatio, 4) }}×</span>
+        <span>Turnover: ≥ {{ formatNumber(config.minTurnover, 4) }} USDC</span>
+        <span>Trades: ≥ {{ config.minTradeCount }}</span>
+        <span>Baseline: median of {{ config.baselineSamples }} completed windows</span>
+        <span>Cooldown: {{ formatNumber(config.cooldownMs / 1000, 3) }}s per instrument/direction</span>
+      </div>
+      <ng-template #noDetectionConfig>
+        <div class="detection-settings">Detection criteria unavailable — scanner configuration not received.</div>
+      </ng-template>
+
+      <div class="activity-controls">
+        <button type="button" class="mini-btn" (click)="toggleAutoScroll()">
+          {{ autoScrollPaused ? 'Resume Auto-Scroll' : 'Pause Auto-Scroll' }}
+        </button>
+      </div>
+
+      <div class="activity-log" #activityLog>
+        <div *ngFor="let event of activityEvents" class="activity-row" [ngClass]="eventClass(event.type)">
+          <span class="event-ts">{{ formatTimestamp(event.timestamp) }}</span>
+          <span class="event-type">{{ eventIcon(event.type) }} {{ event.type }}</span>
+          <span class="event-inst">{{ event.instrument ?? '—' }}</span>
+          <span class="event-msg">{{ event.message }}</span>
+        </div>
+        <div *ngIf="activityEvents.length === 0" class="activity-empty">No activity yet.</div>
+      </div>
+        </div>
+      </details>
+
+      <details class="dashboard-panel" open>
+        <summary><h2>OKX PUMP/DUMP Alerts</h2></summary>
+        <div class="panel-content alerts-panel">
+
+      <p *ngIf="signalsError" class="error">Failed to load OKX signals. Retrying…</p>
+
+      <p *ngIf="!signalsError && signals.length === 0 && !activityError && activityCounters.wsStatus === 'CONNECTED' && activityCounters.receivedTrades > 0">No PUMP/DUMP detected — scanner receiving trades</p>
+      <p *ngIf="!signalsError && signals.length === 0 && (activityError || activityCounters.wsStatus !== 'CONNECTED' || activityCounters.receivedTrades === 0)">No PUMP/DUMP detected. Scanner connection or trade feed not confirmed.</p>
+
+      <div *ngIf="signals.length > 0" class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Timestamp</th>
+              <th>Instrument</th>
+              <th>Type</th>
+              <th>Price Change %</th>
+              <th>Volume Ratio</th>
+              <th>Turnover</th>
+              <th>Window (s)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let signal of signals">
+              <td>{{ formatTimestamp(signal.timestamp) }}</td>
+              <td>{{ signal.instrument }}</td>
+              <td>{{ signal.type }}</td>
+              <td>{{ formatNumber(signal.priceChangePercent, 2) }}</td>
+              <td>{{ formatNumber(signal.volumeRatio, 2) }}</td>
+              <td>{{ formatNumber(signal.turnover, 2) }}</td>
+              <td>{{ signal.windowSeconds }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+        </div>
+      </details>
     </section>
   `,
   styles: [
@@ -34,24 +167,260 @@ import { Component, OnInit } from '@angular/core';
         margin: 0;
         font-size: 1.1rem;
       }
+
+      h2 {
+        display: inline;
+        font-size: 1.5rem;
+      }
+
+      .dashboard-panel {
+        margin-top: 1.5rem;
+      }
+
+      summary {
+        cursor: pointer;
+      }
+
+      .panel-content {
+        box-sizing: border-box;
+        margin-top: 0.75rem;
+        min-height: 100px;
+        overflow: auto;
+        resize: vertical;
+      }
+
+      .activity-panel {
+        display: flex;
+        flex-direction: column;
+        height: 380px;
+      }
+
+      .alerts-panel {
+        height: 240px;
+      }
+
+      .error {
+        color: #b91c1c;
+      }
+
+      .table-wrap {
+        margin-top: 0.75rem;
+        overflow-x: auto;
+      }
+
+      .counters {
+        margin-top: 0.5rem;
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+      }
+
+      .counter {
+        background: #f3f4f6;
+        border-radius: 999px;
+        padding: 0.25rem 0.75rem;
+        font-size: 0.85rem;
+      }
+
+      .detection-settings {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem 1rem;
+        margin-top: 0.75rem;
+        color: #475569;
+        font-size: 0.85rem;
+      }
+
+      .activity-controls {
+        margin-top: 0.75rem;
+      }
+
+      .mini-btn {
+        border: 1px solid #d1d5db;
+        background: white;
+        border-radius: 6px;
+        padding: 0.25rem 0.5rem;
+        cursor: pointer;
+      }
+
+      .activity-log {
+        margin-top: 0.5rem;
+        border: 1px solid #e5e7eb;
+        border-radius: 8px;
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        font-size: 0.85rem;
+        background: #fafafa;
+      }
+
+      .activity-row {
+        display: grid;
+        grid-template-columns: 220px 140px 140px 1fr;
+        gap: 0.5rem;
+        padding: 0.35rem 0.5rem;
+        border-bottom: 1px solid #f1f5f9;
+      }
+
+      .activity-empty {
+        padding: 0.75rem;
+        color: #64748b;
+      }
+
+      .event-system .event-type { color: #2563eb; }
+      .event-trade-flow .event-type { color: #0f766e; }
+      .event-analysis .event-type { color: #7c3aed; }
+      .event-filter .event-type { color: #b45309; }
+      .event-signal .event-type { color: #16a34a; }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.95rem;
+      }
+
+      th,
+      td {
+        padding: 0.5rem;
+        border-bottom: 1px solid #e5e7eb;
+        text-align: left;
+        white-space: nowrap;
+      }
     `,
   ],
 })
-export class DashboardComponent implements OnInit {
-  backendStatus = 'Checking...';
+export class DashboardComponent implements OnInit, OnDestroy {
+  @ViewChild('activityLog') activityLogRef?: ElementRef<HTMLDivElement>;
 
-  constructor(private readonly http: HttpClient) {}
+  backendStatus = 'Checking...';
+  signals: OkxSignal[] = [];
+  signalsError = false;
+  activityEvents: OkxActivityEvent[] = [];
+  detectionConfig: OkxDetectionConfig | null = null;
+  activityCounters: OkxActivityCounters = {
+    wsStatus: 'DISCONNECTED',
+    receivedTrades: 0,
+    activeInstruments: 0,
+    pumpAlerts: 0,
+    dumpAlerts: 0,
+  };
+  activityError = false;
+  autoScrollPaused = false;
+  private signalsSubscription?: Subscription;
+  private activitySubscription?: Subscription;
+
+  constructor(private readonly http: HttpClient, private readonly changeDetector: ChangeDetectorRef) {}
 
   ngOnInit(): void {
     this.http
-      .get<{ status: string }>('http://localhost:3000/api/health')
+      .get<{ status: string }>('/api/health')
       .subscribe({
         next: (response) => {
           this.backendStatus = response.status === 'ok' ? 'OK' : response.status;
+          this.changeDetector.markForCheck();
         },
         error: () => {
           this.backendStatus = 'ERROR';
+          this.changeDetector.markForCheck();
         },
       });
+
+    this.signalsSubscription = interval(2000)
+      .pipe(startWith(0))
+      .subscribe(() => {
+        this.http.get<ApiEnvelope<OkxSignal[]>>('/api/okx/signals').subscribe({
+          next: (response) => {
+            const payload = this.unwrapData<OkxSignal[] | ApiEnvelope<OkxSignal[]>>(response);
+            const list = Array.isArray(payload)
+              ? payload
+              : Array.isArray(payload?.data)
+                ? payload.data
+                : [];
+            this.signals = list;
+            this.signalsError = false;
+            this.changeDetector.markForCheck();
+          },
+          error: () => {
+            this.signalsError = true;
+            this.changeDetector.markForCheck();
+          },
+        });
+      });
+
+    this.activitySubscription = interval(2000)
+      .pipe(startWith(0))
+      .subscribe(() => {
+        this.http.get<ApiEnvelope<OkxActivityPayload>>('/api/okx/activity').subscribe({
+          next: (response) => {
+            const payload = this.unwrapData<OkxActivityPayload | ApiEnvelope<OkxActivityPayload>>(response);
+            const data = payload && 'events' in payload
+              ? payload
+              : payload && 'data' in payload
+                ? payload.data
+                : null;
+
+            this.activityEvents = Array.isArray(data?.events) ? data.events : [];
+            this.activityCounters = data?.counters ?? this.activityCounters;
+            this.detectionConfig = data?.detection ?? null;
+            this.activityError = false;
+            this.changeDetector.markForCheck();
+            this.scrollActivityToBottom();
+          },
+          error: () => {
+            this.activityError = true;
+            this.changeDetector.markForCheck();
+          },
+        });
+      });
+  }
+
+  ngOnDestroy(): void {
+    this.signalsSubscription?.unsubscribe();
+    this.activitySubscription?.unsubscribe();
+  }
+
+  toggleAutoScroll(): void {
+    this.autoScrollPaused = !this.autoScrollPaused;
+  }
+
+  eventIcon(type: ActivityType): string {
+    if (type === 'SYSTEM') return '🖧';
+    if (type === 'TRADE_FLOW') return '📈';
+    if (type === 'ANALYSIS') return '🧠';
+    if (type === 'FILTER') return '⛔';
+    return '🚨';
+  }
+
+  eventClass(type: ActivityType): string {
+    return `event-${type.toLowerCase().replace('_', '-')}`;
+  }
+
+  formatTimestamp(timestamp: number): string {
+    if (!Number.isFinite(timestamp)) return '-';
+    return new Date(timestamp).toISOString();
+  }
+
+  formatNumber(value: number, fractionDigits = 4): string {
+    if (!Number.isFinite(value)) return '-';
+    return value.toLocaleString('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: fractionDigits,
+    });
+  }
+
+  private unwrapData<T>(response: unknown): T | null {
+    if (!response || typeof response !== 'object') return null;
+    const root = response as { data?: unknown };
+    if (root.data === undefined) return null;
+    return root.data as T;
+  }
+
+  private scrollActivityToBottom(): void {
+    if (this.autoScrollPaused) return;
+    const node = this.activityLogRef?.nativeElement;
+    if (!node) return;
+    setTimeout(() => {
+      node.scrollTop = node.scrollHeight;
+    }, 0);
   }
 }
