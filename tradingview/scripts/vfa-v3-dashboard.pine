@@ -1,0 +1,114 @@
+//@version=6
+indicator("Volume Flow Analyzer V3 - Dashboard", shorttitle="VFA V3 Dash", overlay=true)
+
+// ---------- Shared inputs ----------
+signalMode = input.string("Confirmed Candle", "Signal mode", options=["Confirmed Candle", "Intrabar"])
+avgLength = input.int(20, "Volume average length", minval=1)
+spikeMultiplier = input.float(2.0, "Volume spike multiplier", minval=1.0)
+pressureLevel = input.float(20.0, "Pressure threshold %", minval=1.0)
+cvdEmaLength = input.int(20, "CVD EMA length", minval=1)
+cvdResetMode = input.string("Never Reset", "CVD reset", options=["Never Reset", "Daily Reset", "Session Reset"])
+cvdSession = input.session("0000-2359", "Session (for Session Reset)")
+
+// ---------- Dashboard inputs ----------
+showTable = input.bool(true, "Show dashboard table")
+showMarkers = input.bool(true, "Show LONG/SHORT markers")
+
+// ---------- Shared calculation block (kept consistent across V3 scripts) ----------
+vol = na(volume) ? 0.0 : volume
+missingVolume = na(volume)
+zeroVolume = vol == 0
+
+candleRange = high - low
+buyRatio = candleRange > 0 ? (close - low) / candleRange : 0.5
+
+buyVolume = vol * buyRatio
+sellVolume = vol - buyVolume
+
+delta = buyVolume - sellVolume
+deltaPercent = vol > 0 ? delta / vol * 100 : 0
+
+volumeAverage = ta.sma(vol, avgLength)
+volumeSpike = vol > volumeAverage * spikeMultiplier
+
+buyPressure = deltaPercent >= pressureLevel
+sellPressure = deltaPercent <= -pressureLevel
+
+inSession = not na(time(timeframe.period, cvdSession))
+prevInSession = inSession[1] == true
+newSession = inSession and not prevInSession
+newDay = ta.change(time("D")) != 0
+resetNow = cvdResetMode == "Daily Reset" ? newDay : cvdResetMode == "Session Reset" ? newSession : false
+
+var float cvd = na
+cvd := barstate.isfirst or resetNow ? delta : nz(cvd[1]) + delta
+cvdEma = ta.ema(cvd, cvdEmaLength)
+
+cvdBullConfirm = cvd > cvdEma and cvd > nz(cvd[1], cvd)
+cvdBearConfirm = cvd < cvdEma and cvd < nz(cvd[1], cvd)
+
+confirmedMode = signalMode == "Confirmed Candle"
+
+deltaSig = confirmedMode and not barstate.isconfirmed ? nz(delta[1], delta) : delta
+buyPressureSig = confirmedMode and not barstate.isconfirmed ? buyPressure[1] == true : buyPressure
+sellPressureSig = confirmedMode and not barstate.isconfirmed ? sellPressure[1] == true : sellPressure
+cvdBullSig = confirmedMode and not barstate.isconfirmed ? cvdBullConfirm[1] == true : cvdBullConfirm
+cvdBearSig = confirmedMode and not barstate.isconfirmed ? cvdBearConfirm[1] == true : cvdBearConfirm
+volumeSpikeSig = confirmedMode and not barstate.isconfirmed ? volumeSpike[1] == true : volumeSpike
+
+longSignal = deltaSig > 0 and buyPressureSig and cvdBullSig
+shortSignal = deltaSig < 0 and sellPressureSig and cvdBearSig
+conflictSignal = (deltaSig > 0 and sellPressureSig) or (deltaSig < 0 and buyPressureSig) or (cvdBullSig and cvdBearSig)
+waitSignal = conflictSignal or (not longSignal and not shortSignal)
+
+stateText = longSignal and not shortSignal ? "LONG" : shortSignal and not longSignal ? "SHORT" : "WAIT"
+spikeText = volumeSpikeSig ? "YES" : "NO"
+modeText = confirmedMode ? "Confirmed Candle" : "Intrabar"
+
+stateColor = longSignal ? color.new(color.teal, 0) : shortSignal ? color.new(color.red, 0) : color.new(color.orange, 0)
+
+plotshape(showMarkers and longSignal, title="LONG", style=shape.labelup, text="LONG", color=color.new(color.teal, 0), textcolor=color.white, location=location.belowbar, size=size.tiny)
+plotshape(showMarkers and shortSignal, title="SHORT", style=shape.labeldown, text="SHORT", color=color.new(color.red, 0), textcolor=color.white, location=location.abovebar, size=size.tiny)
+
+var table dash = table.new(position.top_right, 2, 10, border_width=1)
+if barstate.islast and showTable
+    table.cell(dash, 0, 0, "VFA V3 DASHBOARD", bgcolor=color.gray, text_color=color.white)
+    table.cell(dash, 1, 0, "VALUE", bgcolor=color.gray, text_color=color.white)
+
+    table.cell(dash, 0, 1, "State")
+    table.cell(dash, 1, 1, stateText, text_color=stateColor)
+
+    table.cell(dash, 0, 2, "Signal Mode")
+    table.cell(dash, 1, 2, modeText)
+
+    table.cell(dash, 0, 3, "Delta")
+    table.cell(dash, 1, 3, str.tostring(deltaSig, format.volume), text_color=deltaSig >= 0 ? color.teal : color.red)
+
+    table.cell(dash, 0, 4, "Delta %")
+    table.cell(dash, 1, 4, str.tostring(deltaPercent, "#.##") + "%")
+
+    table.cell(dash, 0, 5, "Buy Pressure")
+    table.cell(dash, 1, 5, buyPressureSig ? "YES" : "NO", text_color=buyPressureSig ? color.teal : color.silver)
+
+    table.cell(dash, 0, 6, "Sell Pressure")
+    table.cell(dash, 1, 6, sellPressureSig ? "YES" : "NO", text_color=sellPressureSig ? color.red : color.silver)
+
+    table.cell(dash, 0, 7, "CVD Confirm")
+    table.cell(dash, 1, 7, longSignal ? "BULL" : shortSignal ? "BEAR" : "NONE", text_color=longSignal ? color.teal : shortSignal ? color.red : color.silver)
+
+    table.cell(dash, 0, 8, "Volume Spike")
+    table.cell(dash, 1, 8, spikeText, text_color=volumeSpikeSig ? color.yellow : color.silver)
+
+    table.cell(dash, 0, 9, "Vol Data")
+    table.cell(dash, 1, 9, missingVolume ? "MISSING" : zeroVolume ? "ZERO" : "OK", text_color=missingVolume ? color.orange : zeroVolume ? color.yellow : color.teal)
+
+if barstate.islast and not showTable
+    table.clear(dash, 0, 0, 1, 9)
+
+// Alerts
+alertcondition(longSignal, "VFA V3 Long", "VFA V3 LONG signal (estimated volume logic)")
+alertcondition(shortSignal, "VFA V3 Short", "VFA V3 SHORT signal (estimated volume logic)")
+alertcondition(waitSignal, "VFA V3 Wait", "VFA V3 WAIT state (conflict or insufficient confirmation)")
+alertcondition(volumeSpikeSig, "VFA V3 Volume Spike", "VFA V3 volume spike confirmation")
+alertcondition(buyPressureSig, "VFA V3 Buy Pressure", "VFA V3 estimated buy pressure detected")
+alertcondition(sellPressureSig, "VFA V3 Sell Pressure", "VFA V3 estimated sell pressure detected")

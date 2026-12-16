@@ -1,0 +1,72 @@
+//@version=6
+indicator("Volume Flow Analyzer V3 - CVD", shorttitle="VFA V3 CVD", overlay=false)
+
+// ---------- Shared inputs ----------
+signalMode = input.string("Confirmed Candle", "Signal mode", options=["Confirmed Candle", "Intrabar"])
+avgLength = input.int(20, "Volume average length", minval=1)
+spikeMultiplier = input.float(2.0, "Volume spike multiplier", minval=1.0)
+pressureLevel = input.float(20.0, "Pressure threshold %", minval=1.0)
+cvdEmaLength = input.int(20, "CVD EMA length", minval=1)
+cvdResetMode = input.string("Never Reset", "CVD reset", options=["Never Reset", "Daily Reset", "Session Reset"])
+cvdSession = input.session("0000-2359", "Session (for Session Reset)")
+
+// ---------- CVD panel inputs ----------
+showResetMarkers = input.bool(true, "Show CVD reset markers")
+showCvdColumns = input.bool(false, "Show CVD delta columns")
+
+// ---------- Shared calculation block (kept consistent across V3 scripts) ----------
+vol = na(volume) ? 0.0 : volume
+missingVolume = na(volume)
+zeroVolume = vol == 0
+
+candleRange = high - low
+buyRatio = candleRange > 0 ? (close - low) / candleRange : 0.5
+
+buyVolume = vol * buyRatio
+sellVolume = vol - buyVolume
+
+delta = buyVolume - sellVolume
+deltaPercent = vol > 0 ? delta / vol * 100 : 0
+
+volumeAverage = ta.sma(vol, avgLength)
+volumeSpike = vol > volumeAverage * spikeMultiplier
+
+buyPressure = deltaPercent >= pressureLevel
+sellPressure = deltaPercent <= -pressureLevel
+
+inSession = not na(time(timeframe.period, cvdSession))
+prevInSession = inSession[1] == true
+newSession = inSession and not prevInSession
+newDay = ta.change(time("D")) != 0
+resetNow = cvdResetMode == "Daily Reset" ? newDay : cvdResetMode == "Session Reset" ? newSession : false
+
+var float cvd = na
+cvd := barstate.isfirst or resetNow ? delta : nz(cvd[1]) + delta
+cvdEma = ta.ema(cvd, cvdEmaLength)
+
+cvdBullConfirm = cvd > cvdEma and cvd > nz(cvd[1], cvd)
+cvdBearConfirm = cvd < cvdEma and cvd < nz(cvd[1], cvd)
+
+confirmedMode = signalMode == "Confirmed Candle"
+
+cvdSig = confirmedMode and not barstate.isconfirmed ? nz(cvd[1], cvd) : cvd
+cvdEmaSig = confirmedMode and not barstate.isconfirmed ? nz(cvdEma[1], cvdEma) : cvdEma
+cvdBullSig = confirmedMode and not barstate.isconfirmed ? cvdBullConfirm[1] == true : cvdBullConfirm
+cvdBearSig = confirmedMode and not barstate.isconfirmed ? cvdBearConfirm[1] == true : cvdBearConfirm
+
+// ---------- CVD panel ----------
+plot(cvdSig, "Estimated CVD", color=color.new(color.yellow, 0), linewidth=2)
+plot(cvdEmaSig, "CVD EMA", color=color.new(color.aqua, 0), linewidth=2)
+plot(showCvdColumns ? delta : na, "CVD delta columns", style=plot.style_columns, color=delta >= 0 ? color.new(color.teal, 70) : color.new(color.red, 70))
+hline(0, "Zero", color=color.gray)
+
+plotshape(showResetMarkers and resetNow, title="CVD Reset", style=shape.triangledown, location=location.top, size=size.tiny, color=color.new(color.orange, 0), text="R")
+
+bgcolor(cvdBullSig ? color.new(color.teal, 92) : cvdBearSig ? color.new(color.red, 92) : na)
+
+// Alerts
+alertcondition(cvdBullSig and not (cvdBullSig[1] == true), "VFA V3 CVD Bull Confirm", "VFA V3 CVD bullish confirmation")
+alertcondition(cvdBearSig and not (cvdBearSig[1] == true), "VFA V3 CVD Bear Confirm", "VFA V3 CVD bearish confirmation")
+alertcondition(resetNow, "VFA V3 CVD Reset", "VFA V3 CVD reset event")
+alertcondition(missingVolume, "VFA V3 Missing Volume", "VFA V3 missing volume data detected")
+alertcondition(zeroVolume, "VFA V3 Zero Volume", "VFA V3 zero-volume candle detected")

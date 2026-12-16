@@ -1,0 +1,81 @@
+//@version=6
+indicator("Volume Flow Analyzer", shorttitle="VFA", overlay=false)
+
+// Settings
+showTable = input.bool(true, "Show statistics table")
+showCVD = input.bool(false, "Show CVD")
+avgLength = input.int(20, "Volume average length", minval=1)
+spikeMultiplier = input.float(2.0, "Volume spike multiplier", minval=1.0)
+pressureLevel = input.float(20.0, "Pressure threshold %", minval=1.0)
+
+// Estimate Buy / Sell Volume from candle position
+candleRange = high - low
+buyRatio = candleRange > 0 ? (close - low) / candleRange : 0.5
+
+buyVolume = volume * buyRatio
+sellVolume = volume - buyVolume
+
+// Delta
+delta = buyVolume - sellVolume
+deltaPercent = volume > 0 ? delta / volume * 100 : 0
+
+// Cumulative Volume Delta (estimated)
+cvd = ta.cum(delta)
+
+// Volume spike
+volumeAverage = ta.sma(volume, avgLength)
+volumeSpike = volume > volumeAverage * spikeMultiplier
+
+// Pressure
+buyPressure = deltaPercent >= pressureLevel
+sellPressure = deltaPercent <= -pressureLevel
+
+pressureText = buyPressure ? "BUY PRESSURE" :
+    sellPressure ? "SELL PRESSURE" : "NEUTRAL"
+
+// Colors
+buyColor = color.new(color.teal, 10)
+sellColor = color.new(color.red, 10)
+
+// Buy / Sell bars
+plot(buyVolume, "Buy Volume (estimated)", style=plot.style_columns, color=buyColor)
+plot(-sellVolume, "Sell Volume (estimated)", style=plot.style_columns, color=sellColor)
+
+// Zero line
+hline(0, "Zero", color=color.gray)
+
+// Optional CVD
+plot(showCVD ? cvd : na, "Estimated CVD", color=color.yellow, linewidth=2)
+
+// Statistics table
+var table stats = table.new(position.top_right, 2, 7, border_width=1)
+
+if barstate.islast and showTable
+    table.cell(stats, 0, 0, "VOLUME FLOW", bgcolor=color.gray, text_color=color.white)
+    table.cell(stats, 1, 0, "VALUE", bgcolor=color.gray, text_color=color.white)
+
+    table.cell(stats, 0, 1, "Buy Volume")
+    table.cell(stats, 1, 1, str.tostring(buyVolume, format.volume), text_color=color.teal)
+
+    table.cell(stats, 0, 2, "Sell Volume")
+    table.cell(stats, 1, 2, str.tostring(sellVolume, format.volume), text_color=color.red)
+
+    table.cell(stats, 0, 3, "Delta")
+    table.cell(stats, 1, 3, str.tostring(delta, format.volume), text_color=delta >= 0 ? color.teal : color.red)
+
+    table.cell(stats, 0, 4, "Delta %")
+    table.cell(stats, 1, 4, str.tostring(deltaPercent, "#.##") + "%")
+
+    table.cell(stats, 0, 5, "CVD")
+    table.cell(stats, 1, 5, str.tostring(cvd, format.volume))
+
+    table.cell(stats, 0, 6, "Pressure")
+    table.cell(stats, 1, 6, pressureText, text_color=buyPressure ? color.teal : sellPressure ? color.red : color.silver)
+
+if barstate.islast and not showTable
+    table.clear(stats, 0, 0, 1, 6)
+
+// Alerts
+alertcondition(buyPressure, "Buy Pressure", "Estimated Buy Pressure detected")
+alertcondition(sellPressure, "Sell Pressure", "Estimated Sell Pressure detected")
+alertcondition(volumeSpike, "Volume Spike", "Volume spike detected")
