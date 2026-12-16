@@ -1,6 +1,17 @@
 import type { SignalizerNotifier, SignalizerEvent } from './notifier.interface.js';
 import { TelegramClient } from './telegram.client.js';
 
+export interface OkxTelegramSignal {
+  type: 'PUMP' | 'DUMP';
+  instrument: string;
+  timestamp: number;
+  price: number;
+  turnover: number;
+  volumeRatio: number;
+  priceChangePercent: number;
+  windowSeconds: number;
+}
+
 function formatSetup(observation: Record<string, unknown>): string | null {
   const setup = observation['setup'] as Record<string, unknown> | undefined;
   if (!setup) return null;
@@ -90,6 +101,30 @@ export class TelegramNotifier implements SignalizerNotifier {
     }
 
     text += `\n<em>${String((event.observation as Record<string, unknown>)['generatedAt'] ?? new Date().toISOString())}</em>`;
+
+    await this.safeSend(text);
+  }
+
+  async notifyOkxSignal(signal: OkxTelegramSignal): Promise<void> {
+    if (!this.client) return;
+
+    const ts = Number.isFinite(signal.timestamp)
+      ? new Date(signal.timestamp).toISOString()
+      : new Date().toISOString();
+
+    const text = [
+      '<b>🟣 OKX PUMP/DUMP</b>',
+      '',
+      `<b>Direction</b>: ${signal.type}`,
+      `<b>Instrument</b>: ${signal.instrument}`,
+      `<b>Price</b>: ${String(signal.price)}`,
+      `<b>Price change %</b>: ${String(signal.priceChangePercent)}`,
+      `<b>Volume Ratio</b>: ${String(signal.volumeRatio)}`,
+      `<b>Turnover</b>: ${String(signal.turnover)}`,
+      `<b>Window</b>: ${String(signal.windowSeconds)}s`,
+      '',
+      `<em>${ts}</em>`
+    ].join('\n');
 
     await this.safeSend(text);
   }

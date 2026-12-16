@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { loadConfig } from './config/config.js';
 import { startServer } from './server.js';
 import { logger } from './shared/utils/logger.js';

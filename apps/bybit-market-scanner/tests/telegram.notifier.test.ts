@@ -91,4 +91,28 @@ describe('TelegramNotifier', () => {
     expect(consoleErr).toHaveBeenCalled();
     consoleErr.mockRestore();
   });
+
+  it('sends OKX PUMP/DUMP alert format', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    const notifier = new TelegramNotifier({ enabled: true, token: 'T_TOKEN', chatId: '123' });
+
+    await notifier.notifyOkxSignal({
+      type: 'PUMP',
+      instrument: 'BTC-USDC',
+      timestamp: Date.now(),
+      price: 50000,
+      priceChangePercent: 1.2,
+      volumeRatio: 4.1,
+      turnover: 12000,
+      windowSeconds: 5
+    });
+
+    const [, opts] = fetchMock.mock.calls[0];
+    const body = JSON.parse(opts.body as string);
+    expect(body.text).toContain('OKX PUMP/DUMP');
+    expect(body.text).toContain('Direction');
+    expect(body.text).toContain('PUMP');
+    expect(body.text).toContain('Price change %');
+    expect(body.text).toContain('Window');
+  });
 });
