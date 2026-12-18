@@ -2,6 +2,7 @@ import type { SignalizerNotifier, SignalizerEvent } from './notifier.interface.j
 import { TelegramClient } from './telegram.client.js';
 
 export interface OkxTelegramSignal {
+  marketType: 'SPOT' | 'UM_XPERP';
   type: 'PUMP' | 'DUMP';
   instrument: string;
   timestamp: number;
@@ -53,11 +54,14 @@ export class TelegramNotifier implements SignalizerNotifier {
     try {
       const res = await this.client.sendMessage(this.chatId, text, 'HTML');
       if (!res.ok) {
-        // Avoid logging secrets (token/chatId). Log only a short description.
-        console.error('Telegram send failed:', String(res.description ?? 'unknown'));
+        const message = String(res.description ?? 'unknown');
+        console.error('Telegram send failed:', message);
+        throw new Error(`Telegram send failed: ${message}`);
       }
     } catch (err) {
-      console.error('Telegram send error:', err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.startsWith('Telegram send failed:')) console.error('Telegram send error:', message);
+      throw err;
     }
   }
 
@@ -115,12 +119,13 @@ export class TelegramNotifier implements SignalizerNotifier {
     const text = [
       '<b>🟣 OKX PUMP/DUMP</b>',
       '',
+      `<b>Market</b>: ${signal.marketType}`,
       `<b>Direction</b>: ${signal.type}`,
       `<b>Instrument</b>: ${signal.instrument}`,
       `<b>Price</b>: ${String(signal.price)}`,
       `<b>Price change %</b>: ${String(signal.priceChangePercent)}`,
       `<b>Volume Ratio</b>: ${String(signal.volumeRatio)}`,
-      `<b>Turnover</b>: ${String(signal.turnover)}`,
+      `<b>Turnover (${signal.marketType === 'SPOT' ? 'USDC' : 'USD'})</b>: ${String(signal.turnover)}`,
       `<b>Window</b>: ${String(signal.windowSeconds)}s`,
       '',
       `<em>${ts}</em>`

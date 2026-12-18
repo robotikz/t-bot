@@ -9,6 +9,7 @@ interface ApiEnvelope<T> {
 }
 
 export type ScannerTimeframe = '15m' | '1h';
+export type ScannerMarketType = 'SPOT' | 'UM_XPERP';
 export type CandidateStatus = 'CANDIDATE' | 'WATCH' | 'REJECTED';
 export type TrendDirection = 'UP' | 'DOWN' | 'SIDEWAYS';
 export type EntryTimingState = 'READY' | 'WAIT_PULLBACK' | 'WAIT_BREAKOUT_RETEST' | 'WAIT_CONFIRMATION' | 'NO_ENTRY';
@@ -21,6 +22,7 @@ export interface MarketTicker {
   low24h: number;
   volume24h: number;
   turnover24h: number;
+  turnover24hEstimated?: boolean;
   bidPrice?: number;
   askPrice?: number;
   timestamp: number;
@@ -32,6 +34,7 @@ export interface MarketAnalysis {
   change24hPercent: number;
   volume24h: number;
   turnover24h: number;
+  turnover24hEstimated?: boolean;
   timeframe: ScannerTimeframe;
   rangeHigh: number;
   rangeLow: number;
@@ -86,6 +89,7 @@ export interface MarketInstrument {
 }
 
 export interface ScannerQuery {
+  marketType?: ScannerMarketType;
   timeframe?: ScannerTimeframe;
   secondaryTimeframe?: ScannerTimeframe;
   limit?: number;
@@ -97,9 +101,10 @@ export interface ScannerQuery {
 export class ScannerService {
   constructor(private readonly http: HttpClient) {}
 
-  getQuoteCoins(): Observable<string[]> {
+  getQuoteCoins(marketType: ScannerMarketType = 'SPOT'): Observable<string[]> {
+    const params = new HttpParams().set('marketType', marketType);
     return this.http
-      .get<QuoteCoinsResult | ApiEnvelope<QuoteCoinsResult>>(`${API_BASE_URL}/markets/quote-coins`)
+      .get<QuoteCoinsResult | ApiEnvelope<QuoteCoinsResult>>(`${API_BASE_URL}/markets/quote-coins`, { params })
       .pipe(
         tap((response) => console.log('[scanner-service] quoteCoins response', response)),
         map((response) => {
@@ -121,6 +126,7 @@ export class ScannerService {
     params = params.set('secondaryTimeframe', query.secondaryTimeframe ?? '15m');
     params = params.set('limit', String(query.limit ?? 10));
     params = params.set('quoteCoin', (query.quoteCoin ?? 'USDC').toUpperCase());
+    params = params.set('marketType', query.marketType ?? 'SPOT');
 
     if (query.minTurnover !== undefined && query.minTurnover !== null) {
       params = params.set('minTurnover', String(query.minTurnover));
@@ -129,8 +135,8 @@ export class ScannerService {
     return this.http.get<ApiEnvelope<ScanResult>>(`${API_BASE_URL}/scanner`, { params }).pipe(map((response) => response.data));
   }
 
-  getMarketsByQuoteCoin(quoteCoin: string): Observable<MarketInstrument[]> {
-    const params = new HttpParams().set('quoteCoin', quoteCoin.toUpperCase());
+  getMarketsByQuoteCoin(quoteCoin: string, marketType: ScannerMarketType = 'SPOT'): Observable<MarketInstrument[]> {
+    const params = new HttpParams().set('quoteCoin', quoteCoin.toUpperCase()).set('marketType', marketType);
 
     return this.http
       .get<MarketsResult | ApiEnvelope<MarketsResult>>(`${API_BASE_URL}/markets`, { params })
@@ -146,8 +152,8 @@ export class ScannerService {
       );
   }
 
-  getAnalysis(symbol: string, timeframe: ScannerTimeframe): Observable<MarketAnalysis> {
-    const params = new HttpParams().set('timeframe', timeframe);
+  getAnalysis(symbol: string, timeframe: ScannerTimeframe, marketType: ScannerMarketType = 'SPOT'): Observable<MarketAnalysis> {
+    const params = new HttpParams().set('timeframe', timeframe).set('marketType', marketType);
 
     return this.http
       .get<ApiEnvelope<MarketAnalysis>>(`${API_BASE_URL}/analysis/${symbol.toUpperCase()}`, { params })

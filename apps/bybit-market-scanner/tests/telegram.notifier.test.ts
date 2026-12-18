@@ -42,7 +42,7 @@ describe('TelegramNotifier', () => {
     // fetch returns http 200 but telegram payload ok:false
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ok: false, description: 'bot banned' }) });
     const notifier = new TelegramNotifier({ enabled: true, token: 'T_TOKEN', chatId: '123' });
-    await notifier.notify({ symbol: 'BAD<symbol>', fromState: 'READY', toState: 'WATCH', observation: { generatedAt: '2026-10-08T00:00:00Z' } } as any);
+    await expect(notifier.notify({ symbol: 'BAD<symbol>', fromState: 'READY', toState: 'WATCH', observation: { generatedAt: '2026-10-08T00:00:00Z' } } as any)).rejects.toThrow('bot banned');
     expect(consoleErr).toHaveBeenCalled();
     consoleErr.mockRestore();
   });
@@ -52,7 +52,7 @@ describe('TelegramNotifier', () => {
     // simulate fetch throwing due to abort/timeout
     fetchMock.mockRejectedValue(new Error('AbortError'));
     const notifier = new TelegramNotifier({ enabled: true, token: 'T_TOKEN', chatId: '123' });
-    await notifier.notify({ symbol: 'TIMEOUT', fromState: 'READY', toState: 'WATCH', observation: {} } as any);
+    await expect(notifier.notify({ symbol: 'TIMEOUT', fromState: 'READY', toState: 'WATCH', observation: {} } as any)).rejects.toThrow('timeout');
     expect(consoleErr).toHaveBeenCalled();
     consoleErr.mockRestore();
   });
@@ -87,7 +87,7 @@ describe('TelegramNotifier', () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500, text: async () => 'err' });
     const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {});
     const notifier = new TelegramNotifier({ enabled: true, token: 'T', chatId: '1' });
-    await notifier.notify({ symbol: 'X', toState: 'WATCH', observation: {}, transition: {} } as any);
+    await expect(notifier.notify({ symbol: 'X', toState: 'WATCH', observation: {}, transition: {} } as any)).rejects.toThrow('HTTP 500');
     expect(consoleErr).toHaveBeenCalled();
     consoleErr.mockRestore();
   });
@@ -97,6 +97,7 @@ describe('TelegramNotifier', () => {
     const notifier = new TelegramNotifier({ enabled: true, token: 'T_TOKEN', chatId: '123' });
 
     await notifier.notifyOkxSignal({
+      marketType: 'SPOT',
       type: 'PUMP',
       instrument: 'BTC-USDC',
       timestamp: Date.now(),

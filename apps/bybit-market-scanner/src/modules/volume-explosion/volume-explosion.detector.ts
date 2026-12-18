@@ -1,18 +1,21 @@
 import type { OkxTrade } from '../okx/okx.types.js';
 
 export interface VolumeExplosionSignal {
+  marketType: 'SPOT' | 'UM_XPERP';
   instId: string;
   windowSeconds: number;
   turnover: number;
   averageTurnover: number;
   volumeRatio: number;
   tradeCount: number;
+  price: number;
   priceChangePercent: number;
   direction: 'PUMP' | 'DUMP';
   detectedAt: number;
 }
 
 interface TradePoint {
+  tradeId: string;
   timestamp: number;
   turnover: number;
   price: number;
@@ -34,10 +37,12 @@ export class VolumeExplosionDetector {
   private readonly trades = new Map<string, TradePoint[]>();
   private readonly history = new Map<string, Map<number, number[]>>();
   private readonly lastBucket = new Map<string, Map<number, number>>();
-  private readonly bucketTurnover = new Map<string, Map<number, number>>();
+  private readonly bucketTurnover = new Map<string, Map<number, Map<number, number>>>();
+  private readonly seenTradeIds = new Map<string, Set<string>>();
+  private readonly tradeIdQueues = new Map<string, string[]>();
   private readonly lastSignalAt = new Map<string, number>();
   private readonly lastSeenAt = new Map<string, number>();
-  private latestTimestamp = 0;
+  private readonly latestTimestamp = new Map<string, number>();
   private lastEvictionSweepAt = 0;
 
   private readonly windowsMs: number[];
@@ -55,8 +60,8 @@ export class VolumeExplosionDetector {
       .filter((value) => Number.isFinite(value) && value > 0)
       .map((value) => Math.floor(value));
 
-    this.windowsMs = [5_000, ...Array.from(new Set(windows)).filter((value) => value === 5_000)].slice(0, 1);
-    this.maxWindowMs = 5_000;
+    this.windowsMs = [...new Set(windows.length > 0 ? windows : [5_000])].sort((a, b) => a - b);
+    this.maxWindowMs = Math.max(...this.windowsMs);
     this.baselineSamples = Math.max(1, Math.floor(options.baselineSamples ?? 20));
     this.minRatio = Math.max(1, options.minRatio ?? 1.5);
     this.minPriceChangePercent = Math.max(0.01, options.minPriceChangePercent ?? 0.5);
@@ -69,106 +74,142 @@ export class VolumeExplosionDetector {
     );
   }
 
-  addTrade(trade: OkxTrade): VolumeExplosionSignal[] {
+  addTrade(trade: OkxTrade & { marketType?: 'SPOT' | 'UM_XPERP' }): VolumeExplosionSignal[] {
+    const marketType = trade.marketType ?? 'SPOT';
+    const instrumentKey = `${marketType}:${trade.instId}`;
     const timestamp = Number(trade.ts);
     const price = Number(trade.px);
     const turnover = price * Number(trade.sz);
-    if (!Number.isFinite(timestamp) || !Number.isFinite(price) || !Number.isFinite(turnover) || turnover <= 0) {
+    if (
+      !trade.tradeId ||
+      !Number.isFinite(timestamp) ||
+      timestamp <= 0 ||
+      !Number.isFinite(price) ||
+      price <= 0 ||
+      !Number.isFinite(turnover) ||
+      turnover <= 0
+    ) {
       return [];
     }
 
-    this.latestTimestamp = Math.max(this.latestTimestamp, timestamp);
-    this.lastSeenAt.set(trade.instId, Math.max(this.lastSeenAt.get(trade.instId) ?? 0, timestamp));
+    const seenIds = this.seenTradeIds.get(instrumentKey) ?? new Set<string>();
+    if (seenIds.has(trade.tradeId)) return [];
+    seenIds.add(trade.tradeId);
+    const idQueue = this.tradeIdQueues.get(instrumentKey) ?? [];
+    idQueue.push(trade.tradeId);
+    while (idQueue.length > 20_000) seenIds.delete(idQueue.shift()!);
+    this.seenTradeIds.set(instrumentKey, seenIds);
+    this.tradeIdQueues.set(instrumentKey, idQueue);
 
-    const points = this.trades.get(trade.instId) ?? [];
-    this.insertByTimestamp(points, { timestamp, turnover, price, side: trade.side });
+    const currentLatest = Math.max(this.latestTimestamp.get(instrumentKey) ?? timestamp, timestamp);
+    this.latestTimestamp.set(instrumentKey, currentLatest);
+    this.lastSeenAt.set(instrumentKey, Math.max(this.lastSeenAt.get(instrumentKey) ?? 0, currentLatest));
 
-    const cutoff = this.latestTimestamp - this.maxWindowMs * 2;
+    const points = this.trades.get(instrumentKey) ?? [];
+    this.insertByTimestamp(points, { tradeId: trade.tradeId, timestamp, turnover, price, side: trade.side });
+
+    const cutoff = currentLatest - (this.maxWindowMs * (this.baselineSamples + 2));
     while (points.length && points[0]!.timestamp < cutoff) points.shift();
-    this.trades.set(trade.instId, points);
+    this.trades.set(instrumentKey, points);
 
-    const bucketMap = this.bucketTurnover.get(trade.instId) ?? new Map<number, number>();
-    const tradeBucket = Math.floor(timestamp / 5_000);
-    bucketMap.set(tradeBucket, (bucketMap.get(tradeBucket) ?? 0) + turnover);
-    this.bucketTurnover.set(trade.instId, bucketMap);
+    const byWindowTurnover = this.bucketTurnover.get(instrumentKey) ?? new Map<number, Map<number, number>>();
+    const byWindowHistory = this.history.get(instrumentKey) ?? new Map<number, number[]>();
+    const byWindowBucket = this.lastBucket.get(instrumentKey) ?? new Map<number, number>();
 
-    this.evictInactive(this.latestTimestamp);
-
-    const byWindowHistory = this.history.get(trade.instId) ?? new Map<number, number[]>();
-    const byWindowBucket = this.lastBucket.get(trade.instId) ?? new Map<number, number>();
-
-    this.history.set(trade.instId, byWindowHistory);
-    this.lastBucket.set(trade.instId, byWindowBucket);
-
-    const windowMs = 5_000;
-    const currentBucket = Math.floor(timestamp / windowMs);
-    const previousBucket = byWindowBucket.get(windowMs);
-
-    if (previousBucket !== undefined && currentBucket < previousBucket) {
-      return [];
-    }
-
-    const samples = byWindowHistory.get(windowMs) ?? [];
-
-    if (previousBucket !== undefined && currentBucket > previousBucket) {
-      for (let bucket = previousBucket; bucket < currentBucket; bucket++) {
-        const completed = this.bucketTurnover.get(trade.instId)?.get(bucket) ?? 0;
-        samples.push(completed);
-        if (samples.length > this.baselineSamples) samples.shift();
+    for (const windowMs of this.windowsMs) {
+      const currentBucket = Math.floor(timestamp / windowMs);
+      const amounts = byWindowTurnover.get(windowMs) ?? new Map<number, number>();
+      const maxBucketToKeep = Math.floor(currentLatest / windowMs);
+      // Late trades may contribute to a still-open current window, but never
+      // rewrite a finalized baseline bucket.
+      if (currentBucket >= maxBucketToKeep) {
+        amounts.set(currentBucket, (amounts.get(currentBucket) ?? 0) + turnover);
       }
+      for (const bucket of amounts.keys()) {
+        if (bucket < maxBucketToKeep - this.baselineSamples - 2) amounts.delete(bucket);
+      }
+      byWindowTurnover.set(windowMs, amounts);
+
+      const currentLatestBucket = Math.floor(currentLatest / windowMs);
+      const previousFinalized = byWindowBucket.get(windowMs);
+      const samples = byWindowHistory.get(windowMs) ?? [];
+
+      if (previousFinalized === undefined) {
+        // Start measuring at the first observed bucket; do not fabricate prior samples.
+        byWindowBucket.set(windowMs, currentLatestBucket - 1);
+        byWindowHistory.set(windowMs, samples);
+        continue;
+      }
+
+      if (currentLatestBucket > previousFinalized) {
+        const firstNewFinalized = Math.max(previousFinalized + 1, currentLatestBucket - this.baselineSamples);
+        for (let bucket = firstNewFinalized; bucket < currentLatestBucket; bucket++) {
+          samples.push(bucket);
+        if (samples.length > this.baselineSamples) samples.shift();
+        }
+        byWindowBucket.set(windowMs, currentLatestBucket - 1);
+      }
+      byWindowHistory.set(windowMs, samples);
     }
 
-    byWindowBucket.set(windowMs, previousBucket ?? currentBucket);
-    byWindowHistory.set(windowMs, samples);
+    this.bucketTurnover.set(instrumentKey, byWindowTurnover);
+    this.history.set(instrumentKey, byWindowHistory);
+    this.lastBucket.set(instrumentKey, byWindowBucket);
+    this.evictInactive(currentLatest);
 
-    // Require exactly 20 completed windows before evaluating the current window.
-    if (samples.length < this.baselineSamples) return [];
+    const result: VolumeExplosionSignal[] = [];
+    const cooldownKeys = new Set<string>();
+    for (const windowMs of this.windowsMs) {
+      const samples = byWindowHistory.get(windowMs) ?? [];
+      if (samples.length < this.baselineSamples) continue;
+      const activePoints = points.filter(
+        (item) => item.timestamp > currentLatest - windowMs && item.timestamp <= currentLatest
+      );
+      const current = activePoints.reduce((sum, item) => sum + item.turnover, 0);
+      if (current < this.minTurnover || activePoints.length < this.minTradeCount) continue;
 
-    const activePoints = points.filter((item) => item.timestamp >= timestamp - windowMs && item.timestamp <= timestamp);
-    const current = activePoints.reduce((sum, item) => sum + item.turnover, 0);
+      const bucketAmounts = byWindowTurnover.get(windowMs)!;
+      const sampleValues = samples.map((bucket) => bucketAmounts.get(bucket) ?? 0);
+      const sortedSamples = [...sampleValues].sort((a, b) => a - b);
+      const middle = Math.floor(sortedSamples.length / 2);
+      const median = sortedSamples.length % 2 === 0
+        ? (sortedSamples[middle - 1]! + sortedSamples[middle]!) / 2
+        : sortedSamples[middle]!;
+      if (median <= 0) continue;
 
-    if (current < this.minTurnover || activePoints.length < this.minTradeCount) return [];
+      const ratio = current / median;
+      if (ratio < this.minRatio) continue;
+      const firstPoint = activePoints[0];
+      const lastPoint = activePoints[activePoints.length - 1];
+      if (!firstPoint || !lastPoint || firstPoint.price <= 0) continue;
+      const priceChangePercent = ((lastPoint.price - firstPoint.price) / firstPoint.price) * 100;
+      const direction = priceChangePercent >= this.minPriceChangePercent
+        ? 'PUMP'
+        : priceChangePercent <= -this.minPriceChangePercent
+          ? 'DUMP'
+          : null;
+      if (!direction) continue;
 
-    const sortedSamples = [...samples].sort((a, b) => a - b);
-    const middle = Math.floor(sortedSamples.length / 2);
-    const median = sortedSamples.length % 2 === 0
-      ? (sortedSamples[middle - 1]! + sortedSamples[middle]!) / 2
-      : sortedSamples[middle]!;
-
-    if (median <= 0) return [];
-
-    const ratio = current / median;
-    if (ratio < this.minRatio) return [];
-
-    const firstPoint = activePoints[0];
-    const lastPoint = activePoints[activePoints.length - 1];
-    if (!firstPoint || !lastPoint || firstPoint.price <= 0) return [];
-
-    const priceChangePercent = ((lastPoint.price - firstPoint.price) / firstPoint.price) * 100;
-
-    let direction: 'PUMP' | 'DUMP' | null = null;
-    if (priceChangePercent >= this.minPriceChangePercent) direction = 'PUMP';
-    else if (priceChangePercent <= -this.minPriceChangePercent) direction = 'DUMP';
-
-    if (!direction) return [];
-
-    const cooldownKey = `${trade.instId}:${direction}`;
-    const lastSignalTimestamp = this.lastSignalAt.get(cooldownKey) ?? 0;
-    if (timestamp - lastSignalTimestamp < this.signalCooldownMs) return [];
-
-    this.lastSignalAt.set(cooldownKey, timestamp);
-
-    return [{
-      instId: trade.instId,
-      windowSeconds: 5,
-      turnover: current,
-      averageTurnover: median,
-      volumeRatio: ratio,
-      tradeCount: activePoints.length,
-      priceChangePercent,
-      direction,
-      detectedAt: timestamp
-    }];
+      const cooldownKey = `${marketType}:${trade.instId}:${direction}`;
+      const lastSignalTimestamp = this.lastSignalAt.get(cooldownKey) ?? 0;
+      if (currentLatest - lastSignalTimestamp < this.signalCooldownMs) continue;
+      cooldownKeys.add(cooldownKey);
+      result.push({
+        marketType,
+        instId: trade.instId,
+        windowSeconds: windowMs / 1_000,
+        turnover: current,
+        averageTurnover: median,
+        volumeRatio: ratio,
+        tradeCount: activePoints.length,
+        price: lastPoint.price,
+        priceChangePercent,
+        direction,
+        detectedAt: currentLatest
+      });
+    }
+    for (const key of cooldownKeys) this.lastSignalAt.set(key, currentLatest);
+    return result;
   }
 
   private insertByTimestamp(points: TradePoint[], point: TradePoint): void {
@@ -192,16 +233,19 @@ export class VolumeExplosionDetector {
     this.lastEvictionSweepAt = referenceTimestamp;
 
     const cutoff = referenceTimestamp - this.inactiveEvictionMs;
-    for (const [instId, seenAt] of this.lastSeenAt.entries()) {
+    for (const [instrumentKey, seenAt] of this.lastSeenAt.entries()) {
       if (seenAt >= cutoff) continue;
-      this.lastSeenAt.delete(instId);
-      this.trades.delete(instId);
-      this.history.delete(instId);
-      this.lastBucket.delete(instId);
-      this.bucketTurnover.delete(instId);
+      this.lastSeenAt.delete(instrumentKey);
+      this.latestTimestamp.delete(instrumentKey);
+      this.trades.delete(instrumentKey);
+      this.history.delete(instrumentKey);
+      this.lastBucket.delete(instrumentKey);
+      this.bucketTurnover.delete(instrumentKey);
+      this.seenTradeIds.delete(instrumentKey);
+      this.tradeIdQueues.delete(instrumentKey);
 
       for (const key of this.lastSignalAt.keys()) {
-        if (key.startsWith(`${instId}:`)) this.lastSignalAt.delete(key);
+        if (key.startsWith(`${instrumentKey}:`)) this.lastSignalAt.delete(key);
       }
     }
   }

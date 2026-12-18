@@ -3,6 +3,7 @@ import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ScanResult, ScannerService } from './scanner.service';
 import { ScannerComponent } from './scanner.component';
+import { MarketSelectionService } from '../market-selection.service';
 
 const scanResult: ScanResult = {
   timestamp: '2026-10-04T12:00:00.000Z',
@@ -258,6 +259,24 @@ describe('ScannerComponent', () => {
     pending$.next(scanResult);
     pending$.complete();
     await fixture.whenStable();
+  });
+
+  it('switches scanner market and ignores a late result from the previous market', async () => {
+    const staleResult = new Subject<ScanResult>();
+    api.scan.mockReturnValueOnce(staleResult).mockReturnValueOnce(of({ ...scanResult, candidates: [], count: 0 }));
+    fixture.detectChanges();
+    component.scan();
+    expect(api.scan).toHaveBeenCalledTimes(1);
+
+    TestBed.inject(MarketSelectionService).setMarketType('UM_XPERP');
+    expect(api.scan).toHaveBeenCalledTimes(2);
+    expect(api.scan.mock.calls[1]?.[0]).toMatchObject({ marketType: 'UM_XPERP', quoteCoin: 'USD' });
+    expect(component.state).toBe('empty');
+
+    staleResult.next(scanResult);
+    staleResult.complete();
+    expect(component.state).toBe('empty');
+    expect(component.candidates).toEqual([]);
   });
 
   it('renders API error state', async () => {

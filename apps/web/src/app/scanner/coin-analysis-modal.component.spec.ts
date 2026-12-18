@@ -16,6 +16,9 @@ describe('coin-analysis-modal formatting', () => {
   it('formats chart titles and export headers with the selected symbol', () => {
     expect(formatChartTitle('PEPEUSDC', '1H')).toBe('PEPEUSDC · 1H');
     expect(formatChartTitle(' PEPEUSDC ', '15M')).toBe('PEPEUSDC · 15M');
-    expect(formatChartExportHeader('PEPEUSDC')).toBe('PEPEUSDC — Bybit Spot');
+    expect(formatChartExportHeader('PEPE-USDC')).toBe('PEPE-USDC — OKX Spot');
+    expect(formatChartExportHeader('BTC-USD_UM_XPERP-310404', 'UM_XPERP')).toBe(
+      'BTC-USD_UM_XPERP-310404 — OKX USD UM X-Perps',
+    );
   });
 });

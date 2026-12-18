@@ -8,9 +8,9 @@ function trade(ts: number, price: number, size: number, side: 'buy' | 'sell' = '
   return { instId: 'BTC-USDC', tradeId: String(ts), px: String(price), sz: String(size), side, ts: String(ts) };
 }
 
-function exactDetector(cooldownMs = 60_000): VolumeExplosionDetector {
+function exactDetector(cooldownMs = 60_000, windowMs = 5_000): VolumeExplosionDetector {
   return new VolumeExplosionDetector({
-    windowsMs: [5_000],
+    windowsMs: [windowMs],
     baselineSamples: 20,
     minRatio: 1.5,
     minPriceChangePercent: 0.5,
@@ -100,5 +100,83 @@ describe('OKX PUMP/DUMP detector', () => {
     const afterCooldown = BASE + 160_000;
     for (let i = 0; i < 4; i++) detector.addTrade(trade(afterCooldown + i * 100, 100, 20, 'buy'));
     expect(detector.addTrade(trade(afterCooldown + 400, 100.6, 20, 'buy'))).toHaveLength(1);
+  });
+
+  it.each([
+    { windowMs: 5_000, label: '5s' },
+    { windowMs: 15_000, label: '15s' },
+    { windowMs: 60_000, label: '60s' }
+  ])('uses an independent $label rolling window and advances each baseline bucket once', ({ windowMs }) => {
+    const detector = exactDetector(60_000, windowMs);
+    for (let bucket = 0; bucket < 20; bucket++) {
+      for (let i = 0; i < 5; i++) {
+        detector.addTrade(trade(BASE + bucket * windowMs + 100 + i * 10, 100, 2));
+      }
+    }
+    const start = BASE + 20 * windowMs + 100;
+    const output = [];
+    for (let i = 0; i < 4; i++) output.push(...detector.addTrade(trade(start + i * 10, 100, 20)));
+    output.push(...detector.addTrade(trade(start + 40, 100.6, 20)));
+    expect(output).toHaveLength(1);
+    expect(output[0]?.windowSeconds).toBe(windowMs / 1000);
+    expect(output[0]?.direction).toBe('PUMP');
+  });
+
+  it('deduplicates exchange trade IDs before sample and trade counting', () => {
+    const detector = exactDetector();
+    warmBaseline(detector);
+    const repeated = trade(BASE + 100_100, 100, 20);
+    for (let i = 0; i < 4; i++) detector.addTrade(trade(BASE + 100_000 + i * 50, 100, 20));
+    detector.addTrade(repeated);
+    expect(detector.addTrade(repeated)).toHaveLength(0);
+    const signal = detector.addTrade(trade(BASE + 100_500, 100.6, 20));
+    expect(signal[0]?.tradeCount).toBe(5);
+  });
+
+  it('does not duplicate finalized baseline buckets when several trades share the current bucket', () => {
+    const detector = exactDetector();
+    for (let bucket = 0; bucket < 20; bucket++) {
+      for (let i = 0; i < 5; i++) {
+        detector.addTrade(trade(BASE + bucket * 5_000 + 100 + i * 50, 100, bucket + 1));
+      }
+    }
+    const start = BASE + 100_000;
+    for (let i = 0; i < 4; i++) detector.addTrade(trade(start + i * 100, 100, 20));
+    const [signal] = detector.addTrade(trade(start + 400, 100.6, 20));
+    expect(signal?.averageTurnover).toBe(5_250);
+  });
+
+  it('orders recent out-of-order trades by exchange timestamp and keeps market cooldowns isolated', () => {
+    const detector = exactDetector(60_000);
+    warmBaseline(detector);
+    const start = BASE + 100_000;
+    const tradeAt = (offset: number, price: number, marketType: 'SPOT' | 'UM_XPERP') => ({
+      ...trade(start + offset, price, 20),
+      marketType
+    });
+    const reordered = [
+      tradeAt(0, 100, 'SPOT'),
+      tradeAt(200, 100.2, 'SPOT'),
+      tradeAt(100, 100.1, 'SPOT'),
+      tradeAt(300, 100.4, 'SPOT'),
+      tradeAt(400, 100.6, 'SPOT')
+    ];
+    let spotSignals: ReturnType<typeof detector.addTrade> = [];
+    for (const item of reordered) spotSignals = detector.addTrade(item);
+    expect(spotSignals[0]?.direction).toBe('PUMP');
+
+    for (let bucket = 0; bucket < 20; bucket++) {
+      for (let i = 0; i < 5; i++) {
+        detector.addTrade({
+          ...trade(BASE + bucket * 5_000 + 100 + i * 10, 100, 2),
+          marketType: 'UM_XPERP'
+        });
+      }
+    }
+    let perpSignals: ReturnType<typeof detector.addTrade> = [];
+    for (const item of reordered.map((item) => ({ ...item, marketType: 'UM_XPERP' as const }))) {
+      perpSignals = detector.addTrade(item);
+    }
+    expect(perpSignals[0]?.marketType).toBe('UM_XPERP');
   });
 });

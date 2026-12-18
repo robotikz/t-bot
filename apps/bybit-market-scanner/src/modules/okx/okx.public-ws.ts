@@ -103,8 +103,11 @@ export class OkxPublicWs {
             if (contractSize !== undefined) {
               message.data = message.data.map((trade) => ({
                 ...trade,
+                marketType: 'UM_XPERP',
                 sz: String(Number(trade.sz) * contractSize)
               }));
+            } else {
+              message.data = message.data.map((trade) => ({ ...trade, marketType: 'SPOT' }));
             }
           }
           this.onData(message.arg.channel, message.data);

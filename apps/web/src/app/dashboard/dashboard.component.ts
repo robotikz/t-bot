@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
-import { Subscription, interval, startWith } from 'rxjs';
+import { EMPTY, Subscription, catchError, interval, startWith, switchMap } from 'rxjs';
+import { MarketSelectionService, MarketType } from '../market-selection.service';
 
 interface OkxSignal {
   type: 'PUMP' | 'DUMP';
@@ -11,6 +12,7 @@ interface OkxSignal {
   volumeRatio: number;
   priceChangePercent: number;
   windowSeconds: number;
+  marketType?: MarketType;
 }
 
 interface ApiEnvelope<T> {
@@ -312,7 +314,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   private signalsSubscription?: Subscription;
   private activitySubscription?: Subscription;
 
-  constructor(private readonly http: HttpClient, private readonly changeDetector: ChangeDetectorRef) {}
+  constructor(private readonly http: HttpClient, private readonly changeDetector: ChangeDetectorRef, private readonly marketSelection: MarketSelectionService) {}
 
   ngOnInit(): void {
     this.http
@@ -328,52 +330,59 @@ export class DashboardComponent implements OnInit, OnDestroy {
         },
       });
 
-    this.signalsSubscription = interval(2000)
-      .pipe(startWith(0))
-      .subscribe(() => {
-        this.http.get<ApiEnvelope<OkxSignal[]>>('/api/okx/signals').subscribe({
-          next: (response) => {
-            const payload = this.unwrapData<OkxSignal[] | ApiEnvelope<OkxSignal[]>>(response);
-            const list = Array.isArray(payload)
-              ? payload
-              : Array.isArray(payload?.data)
-                ? payload.data
-                : [];
-            this.signals = list;
-            this.signalsError = false;
-            this.changeDetector.markForCheck();
-          },
-          error: () => {
-            this.signalsError = true;
-            this.changeDetector.markForCheck();
-          },
-        });
+    this.signalsSubscription = this.marketSelection.marketType$
+      .pipe(switchMap((marketType) => {
+        this.signals = [];
+        this.signalsError = false;
+        this.changeDetector.markForCheck();
+        const params = new HttpParams().set('marketType', marketType);
+        return interval(2000).pipe(
+          startWith(0),
+          switchMap(() => this.http.get<ApiEnvelope<OkxSignal[]>>('/api/okx/signals', { params }).pipe(
+            catchError(() => {
+              this.signalsError = true;
+              this.changeDetector.markForCheck();
+              return EMPTY;
+            }),
+          )),
+        );
+      }))
+      .subscribe((response) => {
+        const payload = this.unwrapData<OkxSignal[] | ApiEnvelope<OkxSignal[]>>(response);
+        const list = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
+        this.signals = list.filter((signal) => signal.marketType === this.marketSelection.marketType);
+        this.signalsError = false;
+        this.changeDetector.markForCheck();
       });
 
-    this.activitySubscription = interval(2000)
-      .pipe(startWith(0))
-      .subscribe(() => {
-        this.http.get<ApiEnvelope<OkxActivityPayload>>('/api/okx/activity').subscribe({
-          next: (response) => {
-            const payload = this.unwrapData<OkxActivityPayload | ApiEnvelope<OkxActivityPayload>>(response);
-            const data = payload && 'events' in payload
-              ? payload
-              : payload && 'data' in payload
-                ? payload.data
-                : null;
-
-            this.activityEvents = Array.isArray(data?.events) ? data.events : [];
-            this.activityCounters = data?.counters ?? this.activityCounters;
-            this.detectionConfig = data?.detection ?? null;
-            this.activityError = false;
-            this.changeDetector.markForCheck();
-            this.scrollActivityToBottom();
-          },
-          error: () => {
-            this.activityError = true;
-            this.changeDetector.markForCheck();
-          },
-        });
+    this.activitySubscription = this.marketSelection.marketType$
+      .pipe(switchMap((marketType) => {
+        this.activityEvents = [];
+        this.activityCounters = { wsStatus: 'DISCONNECTED', receivedTrades: 0, activeInstruments: 0, pumpAlerts: 0, dumpAlerts: 0 };
+        this.detectionConfig = null;
+        this.activityError = false;
+        this.changeDetector.markForCheck();
+        const params = new HttpParams().set('marketType', marketType);
+        return interval(2000).pipe(
+          startWith(0),
+          switchMap(() => this.http.get<ApiEnvelope<OkxActivityPayload>>('/api/okx/activity', { params }).pipe(
+            catchError(() => {
+              this.activityError = true;
+              this.changeDetector.markForCheck();
+              return EMPTY;
+            }),
+          )),
+        );
+      }))
+      .subscribe((response) => {
+        const payload = this.unwrapData<OkxActivityPayload | ApiEnvelope<OkxActivityPayload>>(response);
+        const data = payload && 'events' in payload ? payload : payload && 'data' in payload ? payload.data : null;
+        this.activityEvents = Array.isArray(data?.events) ? data.events : [];
+        this.activityCounters = data?.counters ?? this.activityCounters;
+        this.detectionConfig = data?.detection ?? null;
+        this.activityError = false;
+        this.changeDetector.markForCheck();
+        this.scrollActivityToBottom();
       });
   }
 

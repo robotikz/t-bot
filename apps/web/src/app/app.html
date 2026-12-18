@@ -10,6 +10,12 @@
 <mat-toolbar color="primary">
   <span>Trading Platform</span>
   <nav class="nav" aria-label="Main navigation">
+    <label class="market-selector">Market
+      <select [value]="marketSelection.marketType" (change)="onMarketChange($any($event.target).value)" aria-label="Global market">
+        <option value="SPOT">USDC Spot</option>
+        <option value="UM_XPERP">USD UM X-Perps</option>
+      </select>
+    </label>
     <button mat-button routerLink="/dashboard" routerLinkActive="active-tab" [routerLinkActiveOptions]="{ exact: true }">Dashboard</button>
     <button mat-button routerLink="/scanner" routerLinkActive="active-tab" [routerLinkActiveOptions]="{ exact: true }">Scanner</button>
     <!-- <button mat-button routerLink="/trading" routerLinkActive="active-tab" [routerLinkActiveOptions]="{ exact: true }">Trading</button>

@@ -24,7 +24,8 @@ export class OkxClient {
         item.ruleType === 'xperp' && item.settleCcy === 'USD' &&
         item.ctType === 'linear' && item.instFamily?.endsWith('-USD_UM_XPERP') &&
         Number.isFinite(Number(item.ctVal)) && Number(item.ctVal) > 0 &&
-        Number.isFinite(Number(item.ctMult)) && Number(item.ctMult) > 0
+        Number.isFinite(Number(item.ctMult)) && Number(item.ctMult) > 0 &&
+        item.ctValCcy === item.instFamily?.split('-')[0]
       )
     ];
   }

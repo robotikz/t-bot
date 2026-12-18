@@ -2,6 +2,19 @@ import type { FastifyInstance } from 'fastify';
 import type { ScannerService } from './scanner.service.js';
 import { ValidationError } from '../../shared/errors/app-error.js';
 import type { Timeframe } from '../market/market.types.js';
+import type { MarketType } from '../market/market-data.types.js';
+
+function parseMarketType(input: string | undefined): MarketType {
+  if (!input) return 'BYBIT';
+  if (input === 'BYBIT' || input === 'SPOT' || input === 'UM_XPERP') return input;
+  throw new ValidationError('INVALID_MARKET_TYPE', `Unsupported marketType: ${input}`);
+}
+
+function parseOkxMarketType(input: string | undefined): 'SPOT' | 'UM_XPERP' {
+  if (!input) return 'SPOT';
+  if (input === 'SPOT' || input === 'UM_XPERP') return input;
+  throw new ValidationError('INVALID_MARKET_TYPE', 'OKX signals require marketType=SPOT or UM_XPERP');
+}
 
 function parseTimeframe(input: string | undefined, fallback: Timeframe): Timeframe {
   if (!input) return fallback;
@@ -10,16 +23,32 @@ function parseTimeframe(input: string | undefined, fallback: Timeframe): Timefra
 }
 
 export function registerScannerRoutes(app: FastifyInstance, scannerService: ScannerService): void {
+  app.get('/api/okx/signals', async (request) => {
+    const query = request.query as { marketType?: string };
+    const marketType = parseOkxMarketType(query.marketType);
+    const data = scannerService.getSignals(marketType);
+    return { count: data.length, data };
+  });
+
+  app.get('/api/okx/activity', async (request) => {
+    const query = request.query as { marketType?: string };
+    const marketType = parseOkxMarketType(query.marketType);
+    const data = scannerService.getSignalActivity(marketType);
+    return { data };
+  });
+
   app.get('/api/scanner', async (request) => {
     const query = request.query as {
       quoteCoin?: string;
+      marketType?: string;
       timeframe?: string;
       secondaryTimeframe?: string;
       limit?: string;
       minTurnover?: string;
     };
 
-    const quoteCoin = (query.quoteCoin ?? 'USDT').trim().toUpperCase();
+    const marketType = parseMarketType(query.marketType);
+    const quoteCoin = (query.quoteCoin ?? (marketType === 'UM_XPERP' ? 'USD' : marketType === 'SPOT' ? 'USDC' : 'USDT')).trim().toUpperCase();
     if (!quoteCoin) {
       throw new ValidationError('INVALID_QUOTE_COIN', 'quoteCoin must be a non-empty string');
     }
@@ -39,6 +68,7 @@ export function registerScannerRoutes(app: FastifyInstance, scannerService: Scan
 
     const scanOptions: NonNullable<Parameters<ScannerService['scan']>[0]> = {
       quoteCoin,
+      marketType,
       timeframe,
       secondaryTimeframe,
     };

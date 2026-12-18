@@ -39,6 +39,8 @@ export interface MarketTicker {
   low24h: number;
   volume24h: number;
   turnover24h: number;
+  /** True when quote turnover is estimated from underlying volume and latest price. */
+  turnover24hEstimated?: boolean;
   bidPrice?: number;
   askPrice?: number;
   timestamp: number;
@@ -61,6 +63,8 @@ export interface MarketAnalysis {
   change24hPercent: number;
   volume24h: number;
   turnover24h: number;
+  /** True when quote turnover is estimated from underlying volume and latest price. */
+  turnover24hEstimated?: boolean;
   timeframe: ScannerTimeframe;
   rangeHigh: number;
   rangeLow: number;

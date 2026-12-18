@@ -1,6 +1,6 @@
 <section class="scanner-page">
   <header class="header">
-    <h1>Bybit Market Scanner</h1>
+    <h1>OKX Market Scanner</h1>
     <p>Primary: 1H</p>
     <p>Confirmation: 15M</p>
   </header>
@@ -10,27 +10,18 @@
       <button type="button" class="filters-toggle" (click)="toggleFilters()">
         {{ isFiltersExpanded ? 'Hide filters' : 'Show filters' }}
       </button>
-      <span class="filters-summary">Quote coin: {{ form.controls.quoteCoin.value }}</span>
+      <span class="filters-summary">Market: {{ form.controls.marketType.value === 'SPOT' ? 'USDC Spot' : 'USD UM X-Perps' }}</span>
     </div>
 
     @if (isFiltersExpanded) {
       <form id="scanner-filters" class="filters" [formGroup]="form" (ngSubmit)="scan()">
-        <div class="quote-coin-field">
-          <span>Quote coin</span>
-          <div class="quote-coin-group" role="group" aria-label="Quote coin">
-            @for (quoteCoin of quoteCoins; track quoteCoin) {
-              <button
-                type="button"
-                class="quote-coin-chip"
-                [class.selected]="form.controls.quoteCoin.value === quoteCoin"
-                (click)="selectQuoteCoin(quoteCoin)"
-              >
-                {{ quoteCoin }}
-              </button>
-            }
-          </div>
-          <p class="quote-coin-hint">Loaded {{ quoteCoins.length }} Bybit quote coins.</p>
-        </div>
+        <label>
+          <span>Market type</span>
+          <select formControlName="marketType" (change)="selectMarketType($any($event.target).value)">
+            <option value="SPOT">USDC Spot</option>
+            <option value="UM_XPERP">USD UM X-Perps</option>
+          </select>
+        </label>
 
         <label>
           <span>Primary</span>
@@ -54,7 +45,7 @@
         </label>
 
         <label>
-          <span>Min turnover</span>
+          <span>Min {{ form.controls.marketType.value === 'UM_XPERP' ? 'estimated ' : '' }}turnover</span>
           <input type="number" min="0" formControlName="minTurnover" />
         </label>
 
@@ -67,7 +58,7 @@
   </section>
 
   @if (state === 'loading') {
-    <p class="loading">Scanning Bybit market...</p>
+    <p class="loading">Scanning OKX market...</p>
   }
 
   @if (state === 'error') {
@@ -140,8 +131,8 @@
             </th>
             <th (click)="sortBy('turnover24h')" class="sortable">
               <div class="th-content">
-                <span>24h Turnover @if (sortColumn === 'turnover24h') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="24h Turnover column" [helpText]="columnHelp['turnover24h']"></app-scanner-header-help>
+                <span>24h Turnover @if (form.controls.marketType.value === 'UM_XPERP') {<strong class="estimated">ESTIMATED</strong>} @if (sortColumn === 'turnover24h') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
+                <app-scanner-header-help label="24h Turnover column" [helpText]="form.controls.marketType.value === 'UM_XPERP' ? 'Estimated quote-currency turnover based on underlying volume and last price; not exact exchange-reported turnover.' : columnHelp['turnover24h']"></app-scanner-header-help>
               </div>
             </th>
             <th (click)="sortBy('change24hPercent')" class="sortable">
@@ -186,7 +177,7 @@
               <td><span class="status" [ngClass]="executionStatusClass(candidateEntryTiming(candidate))">{{ candidateEntryTiming(candidate) }}</span></td>
               <td>{{ candidate.score | number: '1.2-2' }}</td>
               <td>{{ candidateEntryScore(candidate) | number: '1.0-0' }}</td>
-              <td>{{ candidate.market.turnover24h | number: '1.0-0' }}</td>
+              <td>{{ candidate.market.turnover24h | number: '1.0-0' }} <strong *ngIf="candidate.market.turnover24hEstimated" class="estimated">ESTIMATED</strong></td>
               <td [class.positive]="candidate.market.change24hPercent >= 0" [class.negative]="candidate.market.change24hPercent < 0">{{ candidate.market.change24hPercent >= 0 ? '+' : '' }}{{ candidate.market.change24hPercent | number: '1.1-2' }}%</td>
               <td>{{ candidate.analysis1h?.trendDirection ?? 'N/A' }}</td>
               <td>{{ candidate.analysis15m?.trendDirection ?? 'N/A' }}</td>
@@ -206,6 +197,7 @@
 <app-coin-analysis-modal
   *ngIf="isAnalysisModalOpen"
   [candidate]="selectedCandidate"
+  [marketType]="form.controls.marketType.value"
   [usdcExecution]="usdcExecution"
   [analysisText]="analysisText"
   (close)="closeAnalysisModal()"
@@ -229,6 +221,7 @@
         <pre>{{ analysisText }}</pre>
       </details>
 
+      @if (form.controls.marketType.value === 'SPOT') {
       <section class="execution-panel">
         <div class="execution-header-compact">
           <span class="eyebrow">Market Analysis / Grid Bot Execution</span>
@@ -399,6 +392,7 @@
           }
         }
       </section>
+      }
     </section>
   }
 </section>

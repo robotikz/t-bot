@@ -3,6 +3,7 @@ import { clamp } from '../../shared/utils/math.js';
 import type { MarketService } from '../market/market.service.js';
 import type { Timeframe } from '../market/market.types.js';
 import type { MarketAnalysis } from './analysis.types.js';
+import type { MarketType } from '../market/market-data.types.js';
 import { calculateRangeMetrics } from './range.js';
 import { calculateSupportResistance } from './support-resistance.js';
 import { analyzeTrend } from './trend.js';
@@ -102,11 +103,11 @@ export class AnalysisService {
   async analyzeSymbol(
     symbol: string,
     timeframe: Timeframe,
-    options?: { minTurnover?: number }
+    options?: { minTurnover?: number; marketType?: MarketType }
   ): Promise<MarketAnalysis> {
     const [ticker, candles] = await Promise.all([
-      this.marketService.getMarketTicker(symbol),
-      this.marketService.getCandles(symbol, timeframe, this.config.analysisCandleLimit)
+      this.marketService.getMarketTicker(symbol, options?.marketType),
+      this.marketService.getCandles(symbol, timeframe, this.config.analysisCandleLimit, options?.marketType)
     ]);
 
     const closedCandles = candles.filter((item) => item.isClosed);
@@ -211,6 +212,7 @@ export class AnalysisService {
       change24hPercent: ticker.change24hPercent,
       volume24h: ticker.volume24h,
       turnover24h: ticker.turnover24h,
+      ...(ticker.turnover24hEstimated ? { turnover24hEstimated: true } : {}),
       timeframe,
       rangeHigh: range.rangeHigh,
       rangeLow: range.rangeLow,

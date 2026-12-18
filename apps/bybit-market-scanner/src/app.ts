@@ -14,7 +14,7 @@ import { handleHttpError } from './shared/http/error-handler.js';
 import { MonitoringService } from './modules/monitoring/monitoring.service.js';
 import type { SignalizerNotifier } from './modules/monitoring/notifier.interface.js';
 import { TelegramNotifier } from './modules/monitoring/telegram.notifier.js';
-import { OkxPocService } from './modules/okx/okx-poc.service.js';
+import { OkxSignalService } from './modules/okx/okx-poc.service.js';
 
 // Monitoring config via env
 const MONITOR_ENABLED = process.env.MONITOR_ENABLED === 'true';
@@ -34,16 +34,28 @@ export interface CreateAppOptions {
   services?: Partial<AppServices>;
 }
 
+declare module 'fastify' {
+  interface FastifyInstance {
+    scannerService: ScannerService;
+  }
+}
+
 export function createApp(options: CreateAppOptions = {}): FastifyInstance {
   const config = options.config ?? loadConfig();
   const app = Fastify({ logger: false });
-  let okxPoc: OkxPocService | null = null;
-
   const bybitClient = options.services?.bybitClient ?? new BybitClient(config);
   const marketService = options.services?.marketService ?? new MarketService(bybitClient, config);
   const analysisService = options.services?.analysisService ?? new AnalysisService(marketService, config);
+  const TELEGRAM_ENABLED = process.env.TELEGRAM_ENABLED === 'true';
+  const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+  const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
+  const okxNotifier =
+    TELEGRAM_ENABLED && TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID
+      ? new TelegramNotifier({ enabled: true, token: TELEGRAM_BOT_TOKEN, chatId: TELEGRAM_CHAT_ID })
+      : undefined;
+  const okxSignalMonitor = new OkxSignalService(okxNotifier);
   const scannerService =
-    options.services?.scannerService ?? new ScannerService(marketService, analysisService, config);
+    options.services?.scannerService ?? new ScannerService(marketService, analysisService, config, okxSignalMonitor);
   const signalStateStore = new InMemorySignalStateStore();
   const signalizerService =
     options.services?.signalizerService ??
@@ -53,40 +65,8 @@ export function createApp(options: CreateAppOptions = {}): FastifyInstance {
 
   app.get('/api/health', async () => ({ status: 'ok' }));
 
-  app.get('/api/okx/signals', async () => {
-    return { data: okxPoc?.getSignals() ?? [] };
-  });
-
-  app.get('/api/okx/activity', async () => {
-    return {
-      data: okxPoc?.getActivity() ?? {
-        events: [],
-        detection: null,
-        counters: {
-          wsStatus: 'DISCONNECTED',
-          receivedTrades: 0,
-          activeInstruments: 0,
-          pumpAlerts: 0,
-          dumpAlerts: 0
-        }
-      }
-    };
-  });
-
-  if (process.env.OKX_POC_ENABLED === 'true') {
-    const TELEGRAM_ENABLED = process.env.TELEGRAM_ENABLED === 'true';
-    const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-    const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
-    const okxNotifier =
-      TELEGRAM_ENABLED && TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID
-        ? new TelegramNotifier({ enabled: true, token: TELEGRAM_BOT_TOKEN, chatId: TELEGRAM_CHAT_ID })
-        : undefined;
-
-    const instance = new OkxPocService(okxNotifier);
-    okxPoc = instance;
-    void instance.start().catch((error) => console.error('OKX POC failed to start', error));
-    app.addHook('onClose', async () => instance.stop());
-  }
+  app.decorate('scannerService', scannerService);
+  app.addHook('onClose', async () => scannerService.stopSignalDetection());
 
   registerMarketRoutes(app, marketService);
   registerAnalysisRoutes(app, analysisService);

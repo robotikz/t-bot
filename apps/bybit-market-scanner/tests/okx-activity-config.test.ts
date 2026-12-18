@@ -14,6 +14,7 @@ describe('OKX activity detection configuration', () => {
 
     expect(new OkxPocService().getActivity().detection).toEqual({
       windowSeconds: 5,
+      windowsSeconds: [5, 15, 60],
       minPriceChangePercent: 0.7,
       minVolumeRatio: 2,
       minTurnover: 0,

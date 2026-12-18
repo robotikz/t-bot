@@ -1,12 +1,14 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, HostListener, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, DestroyRef, HostListener, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CoinAnalysisModalComponent } from './coin-analysis-modal.component';
 import { ScannerHeaderHelpComponent } from './scanner-header-help.component';
 import { ScannerInfoDialogComponent } from './scanner-info-dialog.component';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { catchError, forkJoin, map, of, Observable, shareReplay, switchMap, tap } from 'rxjs';
 import { createExecutionMarketResolver, ExecutionMarketResolution, ExecutionMarketResolver } from './execution-market-resolver';
-import { MarketAnalysis, MarketInstrument, ScannerCandidate, ScannerService } from './scanner.service';
+import { MarketAnalysis, MarketInstrument, ScannerCandidate, ScannerMarketType, ScannerService } from './scanner.service';
+import { MarketSelectionService } from '../market-selection.service';
 
 type ViewState = 'initial' | 'loading' | 'success' | 'empty' | 'error';
 type EntryTiming = 'READY' | 'WAIT_PULLBACK' | 'WAIT_BREAKOUT_RETEST' | 'WAIT_CONFIRMATION' | 'NO_ENTRY';
@@ -16,6 +18,7 @@ type GridRisk = 'LOW' | 'MEDIUM' | 'HIGH';
 type ScannerTimeframe = '1h' | '15m';
 
 interface ScannerFiltersStorage {
+  marketType: ScannerMarketType;
   quoteCoin: string;
   timeframe: ScannerTimeframe;
   secondaryTimeframe: ScannerTimeframe;
@@ -159,13 +162,18 @@ export class ScannerComponent {
   private readonly scannerService = inject(ScannerService);
   private readonly fb = inject(FormBuilder);
   private readonly cdr = inject(ChangeDetectorRef);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly marketSelection = inject(MarketSelectionService);
+  private scanRequestId = 0;
+  private scanSubscription?: import('rxjs').Subscription;
+  private synchronizedMarketType = this.marketSelection.marketType;
   private usdcExecutionRequestId = 0;
   readonly formatMarketPrice = formatMarketPrice;
 
-  quoteCoins: string[] = ['USDC'];
   isFiltersExpanded = false;
 
   readonly form = this.fb.nonNullable.group({
+    marketType: this.fb.nonNullable.control<ScannerMarketType>(this.marketSelection.marketType),
     quoteCoin: this.fb.nonNullable.control<string>('USDC'),
     timeframe: this.fb.nonNullable.control<'1h' | '15m'>('1h'),
     secondaryTimeframe: this.fb.nonNullable.control<'1h' | '15m'>('15m'),
@@ -209,7 +217,7 @@ export class ScannerComponent {
     entryScore:
       'Entry timing score from scanner entry logic (0–100). Higher means conditions are more favorable now.',
     turnover24h:
-      '24h trading turnover from ticker data (quote-currency value, e.g. USDC on USDC scans).',
+      '24h turnover from ticker data in the selected quote currency. X-Perp turnover is estimated from underlying volume and last price, not exact exchange-reported turnover.',
     change24hPercent: 'Percentage price change over the last 24 hours.',
     trend1h: 'Detected trend on the 1-hour timeframe: UP, DOWN, or SIDEWAYS.',
     trend15m: 'Detected trend on the 15-minute timeframe: UP, DOWN, or SIDEWAYS.',
@@ -220,33 +228,35 @@ export class ScannerComponent {
 
   constructor() {
     this.restoreFiltersFromStorage();
+    this.form.patchValue({ marketType: this.marketSelection.marketType, quoteCoin: this.marketSelection.marketType === 'UM_XPERP' ? 'USD' : 'USDC' }, { emitEvent: false });
     this.restoreSortingFromStorage();
 
     this.form.valueChanges.subscribe(() => {
       this.saveFiltersToStorage();
     });
 
-    this.scannerService.getQuoteCoins().pipe(
-      map((quoteCoins) => (quoteCoins.length > 0 ? quoteCoins : ['USDC'])),
-      catchError((error) => {
-        return of(['USDC']);
-      }),
-    ).subscribe((quoteCoins) => {
-      this.quoteCoins = quoteCoins;
-
-      if (!quoteCoins.includes(this.form.controls.quoteCoin.value)) {
-        this.form.controls.quoteCoin.setValue(quoteCoins[0] ?? 'USDC');
-      }
-
-      this.saveFiltersToStorage();
-
+    this.marketSelection.marketType$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((marketType) => {
+      if (marketType === this.synchronizedMarketType) return;
+      this.synchronizedMarketType = marketType;
+      this.form.patchValue({ marketType, quoteCoin: marketType === 'UM_XPERP' ? 'USD' : 'USDC' });
+      this.scanRequestId++;
+      this.scanSubscription?.unsubscribe();
+      this.isLoading = false;
+      this.candidates = [];
+      this.scannedCandidates = [];
+      this.selectedCandidate = null;
+      this.usdcExecution = null;
+      this.state = 'initial';
+      this.errorMessage = '';
       this.cdr.markForCheck();
+      this.scan();
     });
   }
 
-  selectQuoteCoin(quoteCoin: string): void {
-    this.form.controls.quoteCoin.setValue(quoteCoin);
-    this.cdr.markForCheck();
+  selectMarketType(marketType: ScannerMarketType): void {
+    const unchanged = marketType === this.synchronizedMarketType;
+    this.marketSelection.setMarketType(marketType);
+    if (unchanged) this.scan();
   }
 
   toggleFilters(): void {
@@ -255,9 +265,8 @@ export class ScannerComponent {
   }
 
   scan(): void {
-    if (this.isLoading) {
-      return;
-    }
+    this.scanSubscription?.unsubscribe();
+    const requestId = ++this.scanRequestId;
 
     this.state = 'loading';
     this.isLoading = true;
@@ -267,15 +276,17 @@ export class ScannerComponent {
 
     const rawValue = this.form.getRawValue();
     const query = {
-      quoteCoin: rawValue.quoteCoin,
+      marketType: rawValue.marketType,
+      quoteCoin: rawValue.marketType === 'UM_XPERP' ? 'USD' : 'USDC',
       timeframe: rawValue.timeframe,
       secondaryTimeframe: rawValue.secondaryTimeframe,
       limit: rawValue.limit,
       ...(rawValue.minTurnover !== null ? { minTurnover: rawValue.minTurnover } : {}),
     };
 
-    this.scannerService.scan(query).subscribe({
+    this.scanSubscription = this.scannerService.scan(query).subscribe({
       next: (result) => {
+      if (requestId !== this.scanRequestId || rawValue.marketType !== this.marketSelection.marketType) return;
         const candidates = Array.isArray(result?.candidates) ? [...result.candidates] : [];
 
         // preserve original scanned order and apply initial default sort (score desc)
@@ -283,7 +294,7 @@ export class ScannerComponent {
         this.applySort();
 
         this.selectedCandidate = this.candidates[0] ?? null;
-        if (this.selectedCandidate) {
+        if (this.selectedCandidate && rawValue.marketType === 'SPOT') {
           this.loadUsdcExecution(this.selectedCandidate);
         } else {
           this.usdcExecution = null;
@@ -294,6 +305,7 @@ export class ScannerComponent {
         this.cdr.markForCheck();
       },
       error: () => {
+        if (requestId !== this.scanRequestId || rawValue.marketType !== this.marketSelection.marketType) return;
         this.candidates = [];
         this.selectedCandidate = null;
         this.state = 'error';
@@ -316,7 +328,8 @@ export class ScannerComponent {
         execution: true,
       };
     }
-    this.loadUsdcExecution(candidate);
+    if (this.form.controls.marketType.value === 'SPOT') this.loadUsdcExecution(candidate);
+    else this.usdcExecution = null;
     this.cdr.markForCheck();
   }
 
@@ -386,7 +399,7 @@ export class ScannerComponent {
       `Status: ${candidate.status}`,
       `Price: ${this.formatMarketPrice(candidate.market.lastPrice)}`,
       `24h Change: ${this.formatNumber(candidate.market.change24hPercent, 2)}%`,
-      `24h Turnover: ${this.formatNumber(candidate.market.turnover24h, 0)}`,
+      `24h ${candidate.market.turnover24hEstimated ? 'Estimated ' : ''}Turnover: ${this.formatNumber(candidate.market.turnover24h, 0)} ${this.form.controls.marketType.value === 'UM_XPERP' ? 'USD' : 'USDC'}`,
       '',
       '1H',
       `Support: ${this.formatMarketPrice(candidate.analysis1h?.support)}`,
@@ -629,9 +642,10 @@ export class ScannerComponent {
       return;
     }
 
+    const marketType: ScannerMarketType = saved.marketType === 'UM_XPERP' ? 'UM_XPERP' : 'SPOT';
     const quoteCoin = typeof saved.quoteCoin === 'string' && saved.quoteCoin.trim().length > 0
       ? saved.quoteCoin.trim().toUpperCase()
-      : 'USDC';
+      : marketType === 'UM_XPERP' ? 'USD' : 'USDC';
 
     const timeframe = this.normalizeTimeframe(saved.timeframe, '1h');
     const secondaryTimeframe = this.normalizeTimeframe(saved.secondaryTimeframe, '15m');
@@ -640,6 +654,7 @@ export class ScannerComponent {
 
     this.form.patchValue(
       {
+        marketType,
         quoteCoin,
         timeframe,
         secondaryTimeframe,
@@ -671,6 +686,7 @@ export class ScannerComponent {
   private saveFiltersToStorage(): void {
     const raw = this.form.getRawValue();
     this.writeToStorage<ScannerFiltersStorage>(SCANNER_FILTERS_STORAGE_KEY, {
+      marketType: raw.marketType,
       quoteCoin: raw.quoteCoin,
       timeframe: raw.timeframe,
       secondaryTimeframe: raw.secondaryTimeframe,
@@ -888,8 +904,8 @@ export class ScannerComponent {
           const executionSymbol = resolution.executionSymbol;
 
           return forkJoin({
-            analysis1h: this.scannerService.getAnalysis(executionSymbol, '1h'),
-            analysis15m: this.scannerService.getAnalysis(executionSymbol, '15m'),
+            analysis1h: this.scannerService.getAnalysis(executionSymbol, '1h', 'SPOT'),
+            analysis15m: this.scannerService.getAnalysis(executionSymbol, '15m', 'SPOT'),
           }).pipe(
             map(({ analysis1h, analysis15m }) => ({
               available: true as const,
@@ -914,7 +930,7 @@ export class ScannerComponent {
               executionAvailable: false,
               reason: 'Unable to resolve execution market.',
             } satisfies ExecutionMarketResolution,
-            error: 'Unable to load USDC execution data from Bybit at the moment.',
+            error: 'Unable to load USDC execution data from OKX at the moment.',
           });
         }),
       )
@@ -992,7 +1008,7 @@ export class ScannerComponent {
       return this.spotInstrumentsRequest$;
     }
 
-    this.spotInstrumentsRequest$ = this.scannerService.getQuoteCoins().pipe(
+    this.spotInstrumentsRequest$ = this.scannerService.getQuoteCoins('SPOT').pipe(
       map((quoteCoins) => {
         const normalized = quoteCoins
           .map((quoteCoin) => quoteCoin.trim().toUpperCase())
@@ -1007,7 +1023,7 @@ export class ScannerComponent {
 
         return forkJoin(
           quoteCoins.map((quoteCoin) =>
-            this.scannerService.getMarketsByQuoteCoin(quoteCoin).pipe(catchError(() => of([]))),
+            this.scannerService.getMarketsByQuoteCoin(quoteCoin, 'SPOT').pipe(catchError(() => of([]))),
           ),
         );
       }),

@@ -3,9 +3,11 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { DashboardComponent } from './dashboard.component';
+import { MarketSelectionService } from '../market-selection.service';
 
 describe('DashboardComponent', () => {
   beforeEach(() => {
+    localStorage.setItem('tbot.marketType', 'SPOT');
     localStorage.removeItem('okx-dashboard-activity-open');
     localStorage.removeItem('okx-dashboard-alerts-open');
   });
@@ -26,8 +28,8 @@ describe('DashboardComponent', () => {
     fixture.autoDetectChanges();
 
     http.expectOne('/api/health').flush({ status: 'ok' });
-    http.expectOne('/api/okx/signals').flush({ data: [] });
-    http.expectOne('/api/okx/activity').flush({ data: {
+    http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'SPOT').flush({ data: [] });
+    http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'SPOT').flush({ data: {
       counters: { wsStatus: 'CONNECTED', receivedTrades: 42, activeInstruments: 3, pumpAlerts: 0, dumpAlerts: 0 },
       events: [{ timestamp: 1700000000000, type: 'SYSTEM', message: 'WebSocket connected' }],
       detection: { windowSeconds: 5, minPriceChangePercent: 0.7, minVolumeRatio: 2, minTurnover: 750, minTradeCount: 6, baselineSamples: 20, cooldownMs: 60000 },
@@ -66,8 +68,8 @@ describe('DashboardComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     fixture.autoDetectChanges();
     http.expectOne('/api/health').flush({ status: 'ok' });
-    http.expectOne('/api/okx/signals').flush({ data: [] });
-    http.expectOne('/api/okx/activity').flush({ data: {
+    http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'SPOT').flush({ data: [] });
+    http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'SPOT').flush({ data: {
       counters: { wsStatus: 'DISCONNECTED', receivedTrades: 0, activeInstruments: 0, pumpAlerts: 0, dumpAlerts: 0 },
       events: [],
     } });
@@ -94,7 +96,7 @@ describe('DashboardComponent', () => {
     expect(localStorage.getItem('okx-dashboard-activity-open')).toBe('false');
     expect(panels[1].open).toBe(true);
     first.destroy();
-    http.match(() => true).forEach((request) => request.flush({}));
+    http.match(() => true).filter((request) => !request.cancelled).forEach((request) => request.flush({}));
 
     const restored = TestBed.createComponent(DashboardComponent);
     restored.detectChanges();
@@ -108,7 +110,7 @@ describe('DashboardComponent', () => {
     expect(localStorage.getItem('okx-dashboard-activity-open')).toBe('true');
     expect(localStorage.getItem('okx-dashboard-alerts-open')).toBe('false');
     restored.destroy();
-    http.match(() => true).forEach((request) => request.flush({}));
+    http.match(() => true).filter((request) => !request.cancelled).forEach((request) => request.flush({}));
     http.verify();
   });
 
@@ -128,7 +130,37 @@ describe('DashboardComponent', () => {
     expect(fixture.componentInstance.activityPanelOpen).toBe(false);
     fixture.destroy();
     const http = TestBed.inject(HttpTestingController);
-    http.match(() => true).forEach((request) => request.flush({}));
+    http.match(() => true).filter((request) => !request.cancelled).forEach((request) => request.flush({}));
+    http.verify();
+  });
+
+  it('switches signal and activity polling markets and ignores cancelled stale responses', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const http = TestBed.inject(HttpTestingController);
+    const market = TestBed.inject(MarketSelectionService);
+    fixture.detectChanges();
+    http.expectOne('/api/health').flush({ status: 'ok' });
+    const oldSignals = http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'SPOT');
+    const oldActivity = http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'SPOT');
+
+    market.setMarketType('UM_XPERP');
+    expect(oldSignals.cancelled).toBe(true);
+    expect(oldActivity.cancelled).toBe(true);
+    http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'UM_XPERP').flush({ data: [
+      { type: 'PUMP', instrument: 'BTC-USDC', timestamp: 1, turnover: 10, volumeRatio: 2, priceChangePercent: 1, windowSeconds: 5, marketType: 'SPOT' },
+      { type: 'DUMP', instrument: 'BTC-USD_UM_XPERP', timestamp: 2, turnover: 20, volumeRatio: 3, priceChangePercent: -1, windowSeconds: 5, marketType: 'UM_XPERP' },
+    ] });
+    http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'UM_XPERP').flush({ data: {
+      counters: { wsStatus: 'CONNECTED', receivedTrades: 1, activeInstruments: 1, pumpAlerts: 0, dumpAlerts: 1 }, events: [],
+    } });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.signals.map((signal) => signal.instrument)).toEqual(['BTC-USD_UM_XPERP']);
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('BTC-USDC');
+    fixture.destroy();
     http.verify();
   });
 });

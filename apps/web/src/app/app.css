@@ -27,6 +27,31 @@
   color: #ffffff;
 }
 
+.market-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: #fff;
+  font-size: 0.85rem;
+}
+
+.market-selector select {
+  max-width: 160px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+  padding: 0.45rem;
+  background: #172033;
+  color: #fff;
+}
+
+.estimated {
+  margin-left: 0.25rem;
+  color: #b45309;
+  font-size: 0.68rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
 .nav button.active-tab {
   background: rgba(255, 255, 255, 0.18);
   color: #fff;

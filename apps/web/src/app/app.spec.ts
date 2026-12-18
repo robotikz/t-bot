@@ -6,6 +6,7 @@ import { App } from './app';
 describe('App', () => {
   beforeEach(async () => {
     localStorage.removeItem('trading-theme');
+    localStorage.removeItem('tbot.marketType');
     document.documentElement.removeAttribute('data-theme');
     await TestBed.configureTestingModule({
       imports: [App],
@@ -31,6 +32,17 @@ describe('App', () => {
     await fixture.whenStable();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('mat-toolbar span')?.textContent).toContain('Trading Platform');
+  });
+
+  it('updates the shared market from the global selector', () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const selector = fixture.nativeElement.querySelector('[aria-label="Global market"]') as HTMLSelectElement;
+    expect(selector.value).toBe('SPOT');
+    selector.value = 'UM_XPERP';
+    selector.dispatchEvent(new Event('change'));
+    expect(fixture.componentInstance.marketSelection.marketType).toBe('UM_XPERP');
+    expect(localStorage.getItem('tbot.marketType')).toBe('UM_XPERP');
   });
 
   it('saves the chosen theme and restores it in a new app instance', () => {

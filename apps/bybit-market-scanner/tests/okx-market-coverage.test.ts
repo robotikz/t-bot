@@ -4,7 +4,7 @@ import { OkxPublicWs } from '../src/modules/okx/okx.public-ws.js';
 import type { OkxInstrument } from '../src/modules/okx/okx.types.js';
 
 const spot = { instId: 'BTC-USDC', instType: 'SPOT', state: 'live', quoteCcy: 'USDC', tickSz: '1', lotSz: '1', minSz: '1' } as const;
-const xperp = { instId: 'STRK-USD_UM_XPERP-310919', instFamily: 'STRK-USD_UM_XPERP', instType: 'FUTURES', state: 'live', ruleType: 'xperp', settleCcy: 'USD', ctType: 'linear', ctVal: '0.01', ctMult: '1', tickSz: '1', lotSz: '1', minSz: '1' } as const;
+const xperp = { instId: 'STRK-USD_UM_XPERP-310919', instFamily: 'STRK-USD_UM_XPERP', instType: 'FUTURES', state: 'live', ruleType: 'xperp', settleCcy: 'USD', ctType: 'linear', ctVal: '0.01', ctValCcy: 'STRK', ctMult: '1', tickSz: '1', lotSz: '1', minSz: '1' } as const;
 
 afterEach(() => vi.unstubAllGlobals());
 

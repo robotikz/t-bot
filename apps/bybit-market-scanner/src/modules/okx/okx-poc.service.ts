@@ -13,6 +13,7 @@ function readNumberEnv(name: string, fallback: number): number {
 }
 
 export interface OkxDetectedSignal {
+  marketType: 'SPOT' | 'UM_XPERP';
   type: 'PUMP' | 'DUMP';
   instrument: string;
   timestamp: number;
@@ -30,6 +31,7 @@ export type OkxActivityEventType = 'SYSTEM' | 'TRADE_FLOW' | 'ANALYSIS' | 'FILTE
 export interface OkxActivityEvent {
   timestamp: number;
   type: OkxActivityEventType;
+  marketType?: 'SPOT' | 'UM_XPERP';
   instrument?: string;
   message: string;
 }
@@ -38,6 +40,7 @@ export interface OkxActivitySnapshot {
   events: OkxActivityEvent[];
   detection: {
     windowSeconds: number;
+    windowsSeconds: number[];
     minPriceChangePercent: number;
     minVolumeRatio: number;
     minTurnover: number;
@@ -54,7 +57,7 @@ export interface OkxActivitySnapshot {
   };
 }
 
-export class OkxPocService {
+export class OkxSignalService {
   private readonly client = new OkxClient();
   private readonly detection = {
     windowSeconds: 5,
@@ -66,7 +69,7 @@ export class OkxPocService {
     cooldownMs: Math.max(1_000, Math.floor(readNumberEnv('OKX_POC_SIGNAL_COOLDOWN_MS', 60_000)))
   };
   private readonly detector = new VolumeExplosionDetector({
-    windowsMs: [this.detection.windowSeconds * 1_000],
+    windowsMs: [5_000, 15_000, 60_000],
     baselineSamples: this.detection.baselineSamples,
     minRatio: this.detection.minVolumeRatio,
     minPriceChangePercent: this.detection.minPriceChangePercent,
@@ -77,9 +80,16 @@ export class OkxPocService {
   });
   private readonly signals: OkxDetectedSignal[] = [];
   private readonly activityEvents: OkxActivityEvent[] = [];
-  private readonly lastNotifiedAt = new Map<string, number>();
+  private readonly notificationState = new Map<string, 'pending' | 'sent'>();
   private readonly lastFilterMessageAt = new Map<string, number>();
   private readonly tradedInstruments = new Set<string>();
+  private readonly tradedInstrumentsByMarket: Record<'SPOT' | 'UM_XPERP', Set<string>> = {
+    SPOT: new Set(),
+    UM_XPERP: new Set()
+  };
+  private readonly receivedTradesByMarket: Record<'SPOT' | 'UM_XPERP', number> = { SPOT: 0, UM_XPERP: 0 };
+  private readonly pumpAlertsByMarket: Record<'SPOT' | 'UM_XPERP', number> = { SPOT: 0, UM_XPERP: 0 };
+  private readonly dumpAlertsByMarket: Record<'SPOT' | 'UM_XPERP', number> = { SPOT: 0, UM_XPERP: 0 };
   private receivedTrades = 0;
   private detectorEmittedSignals = 0;
   private detectorNoSignalTrades = 0;
@@ -95,71 +105,7 @@ export class OkxPocService {
 
   private readonly ws = new OkxPublicWs((channel, data) => {
     if (channel !== 'trades') return;
-    for (const raw of data) {
-      const trade = raw as OkxTrade;
-      this.tradedInstruments.add(trade.instId);
-      this.receivedTrades += 1;
-      this.tradeFlowWindowCount += 1;
-      const signals = this.detector.addTrade(trade);
-      if (signals.length === 0) {
-        this.detectorNoSignalTrades += 1;
-        this.filterWindowCount += 1;
-        this.emitAggregateFlowEvents();
-        this.logDiagnostics();
-        continue;
-      }
-
-      this.detectorEmittedSignals += signals.length;
-
-      for (const signal of signals) {
-        const detected: OkxDetectedSignal = {
-          type: signal.direction,
-          instrument: signal.instId,
-          timestamp: signal.detectedAt,
-          price: Number(trade.px),
-          turnover: signal.turnover,
-          averageTurnover: signal.averageTurnover,
-          volumeRatio: signal.volumeRatio,
-          tradeCount: signal.tradeCount,
-          priceChangePercent: signal.priceChangePercent,
-          windowSeconds: signal.windowSeconds
-        };
-
-        if (detected.type === 'PUMP') this.pumpAlerts += 1;
-        else this.dumpAlerts += 1;
-
-        this.signals.push(detected);
-        if (this.signals.length > 100) {
-          this.signals.splice(0, this.signals.length - 100);
-        }
-
-        this.pushActivity({
-          timestamp: detected.timestamp,
-          type: 'SIGNAL',
-          instrument: detected.instrument,
-          message: `${detected.type} ${detected.instrument} Δ=${detected.priceChangePercent.toFixed(2)}% ratio=${detected.volumeRatio.toFixed(2)} turnover=${detected.turnover.toFixed(2)}`
-        });
-
-        const dedupeKey = `${detected.instrument}:${detected.type}`;
-        const nowTs = Date.now();
-        const lastTs = this.lastNotifiedAt.get(dedupeKey) ?? 0;
-        if (nowTs - lastTs >= 60_000) {
-          this.lastNotifiedAt.set(dedupeKey, nowTs);
-          void this.notifier?.notifyOkxSignal(detected).catch((error) => {
-            logger.error('OKX telegram notify failed', {
-              instrument: detected.instrument,
-              type: detected.type,
-              error: error instanceof Error ? error.message : String(error)
-            });
-          });
-        }
-
-        logger.info('OKX pump/dump alert', { ...detected });
-      }
-
-      this.emitAggregateFlowEvents();
-      this.logDiagnostics();
-    }
+    for (const raw of data) this.processTrade(raw as OkxTrade);
   }, (event) => {
     if (event.type === 'connected') this.wsStatus = 'CONNECTED';
     else if (event.type === 'error') this.wsStatus = 'ERROR';
@@ -172,6 +118,83 @@ export class OkxPocService {
       message: event.message
     });
   });
+
+  processTrade(trade: OkxTrade): OkxDetectedSignal[] {
+      const marketType = trade.marketType ?? 'SPOT';
+      this.tradedInstruments.add(trade.instId);
+      this.tradedInstrumentsByMarket[marketType].add(trade.instId);
+      this.receivedTrades += 1;
+      this.receivedTradesByMarket[marketType] += 1;
+      this.tradeFlowWindowCount += 1;
+      const signals = this.detector.addTrade({ ...trade, marketType });
+      if (signals.length === 0) {
+        this.detectorNoSignalTrades += 1;
+        this.filterWindowCount += 1;
+        this.emitAggregateFlowEvents();
+        this.logDiagnostics();
+        return [];
+      }
+
+      this.detectorEmittedSignals += signals.length;
+
+      for (const signal of signals) {
+        if (signal.marketType !== marketType) continue;
+        const detected: OkxDetectedSignal = {
+          marketType: signal.marketType,
+          type: signal.direction,
+          instrument: signal.instId,
+          timestamp: signal.detectedAt,
+          price: signal.price,
+          turnover: signal.turnover,
+          averageTurnover: signal.averageTurnover,
+          volumeRatio: signal.volumeRatio,
+          tradeCount: signal.tradeCount,
+          priceChangePercent: signal.priceChangePercent,
+          windowSeconds: signal.windowSeconds
+        };
+
+        if (detected.type === 'PUMP') {
+          this.pumpAlerts += 1;
+          this.pumpAlertsByMarket[detected.marketType] += 1;
+        } else {
+          this.dumpAlerts += 1;
+          this.dumpAlertsByMarket[detected.marketType] += 1;
+        }
+
+        this.signals.push(detected);
+        if (this.signals.length > 100) {
+          this.signals.splice(0, this.signals.length - 100);
+        }
+
+        this.pushActivity({
+          timestamp: detected.timestamp,
+          type: 'SIGNAL',
+          marketType: detected.marketType,
+          instrument: detected.instrument,
+          message: `${detected.type} ${detected.instrument} Δ=${detected.priceChangePercent.toFixed(2)}% ratio=${detected.volumeRatio.toFixed(2)} turnover=${detected.turnover.toFixed(2)}`
+        });
+
+        void this.notifySignal(detected);
+
+        logger.info('OKX pump/dump alert', { ...detected });
+      }
+
+      this.emitAggregateFlowEvents();
+      this.logDiagnostics();
+      return signals.map((signal) => ({
+        marketType: signal.marketType,
+        type: signal.direction,
+        instrument: signal.instId,
+        timestamp: signal.detectedAt,
+        price: signal.price,
+        turnover: signal.turnover,
+        averageTurnover: signal.averageTurnover,
+        volumeRatio: signal.volumeRatio,
+        tradeCount: signal.tradeCount,
+        priceChangePercent: signal.priceChangePercent,
+        windowSeconds: signal.windowSeconds
+      }));
+  }
 
   async start(): Promise<void> {
     const instruments = await this.client.getWatchedInstruments();
@@ -199,20 +222,35 @@ export class OkxPocService {
     this.ws.close();
   }
 
-  getSignals(): OkxDetectedSignal[] {
-    return [...this.signals].reverse();
+  getSignals(marketType?: 'SPOT' | 'UM_XPERP'): OkxDetectedSignal[] {
+    return [...this.signals].reverse().filter((signal) => !marketType || signal.marketType === marketType);
   }
 
   getActivity(): OkxActivitySnapshot {
     return {
       events: [...this.activityEvents],
-      detection: { ...this.detection },
+      detection: { ...this.detection, windowsSeconds: [5, 15, 60] },
       counters: {
         wsStatus: this.wsStatus,
         receivedTrades: this.receivedTrades,
         activeInstruments: this.tradedInstruments.size,
         pumpAlerts: this.pumpAlerts,
         dumpAlerts: this.dumpAlerts
+      }
+    };
+  }
+
+  getActivityForMarket(marketType: 'SPOT' | 'UM_XPERP'): OkxActivitySnapshot {
+    const snapshot = this.getActivity();
+    return {
+      ...snapshot,
+      events: snapshot.events.filter((event) => event.marketType === marketType),
+      counters: {
+        ...snapshot.counters,
+        receivedTrades: this.receivedTradesByMarket[marketType],
+        activeInstruments: this.tradedInstrumentsByMarket[marketType].size,
+        pumpAlerts: this.pumpAlertsByMarket[marketType],
+        dumpAlerts: this.dumpAlertsByMarket[marketType]
       }
     };
   }
@@ -233,6 +271,37 @@ export class OkxPocService {
       type: 'ANALYSIS',
       message: `processed=${this.receivedTrades} emitted=${this.detectorEmittedSignals} buffered=${this.signals.length}`
     });
+  }
+
+  private async notifySignal(signal: OkxDetectedSignal, attempt = 0): Promise<void> {
+    if (!this.notifier) return;
+    const key = `${signal.marketType}:${signal.instrument}:${signal.type}:${signal.windowSeconds}:${signal.timestamp}`;
+    if (attempt === 0) {
+      if (this.notificationState.has(key)) return;
+      this.notificationState.set(key, 'pending');
+    }
+    try {
+      await this.notifier.notifyOkxSignal(signal);
+      this.notificationState.set(key, 'sent');
+      if (this.notificationState.size > 2_000) {
+        const oldest = this.notificationState.keys().next().value;
+        if (oldest) this.notificationState.delete(oldest);
+      }
+    } catch (error) {
+      logger.error('OKX telegram notify failed', {
+        marketType: signal.marketType,
+        instrument: signal.instrument,
+        type: signal.type,
+        attempt: attempt + 1,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      if (attempt < 2) {
+        const timer = setTimeout(() => void this.notifySignal(signal, attempt + 1), 1_000 * 2 ** attempt);
+        timer.unref?.();
+      } else {
+        this.notificationState.delete(key);
+      }
+    }
   }
 
   private emitAggregateFlowEvents(): void {
@@ -271,3 +340,6 @@ export class OkxPocService {
     }
   }
 }
+
+/** @deprecated Retained as an import alias for existing integrations. */
+export { OkxSignalService as OkxPocService };

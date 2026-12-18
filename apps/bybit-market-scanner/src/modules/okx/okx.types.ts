@@ -11,6 +11,7 @@ export interface OkxInstrument {
   ruleType?: string;
   ctType?: string;
   ctVal?: string;
+  ctValCcy?: string;
   ctMult?: string;
   tickSz: string;
   lotSz: string;
@@ -19,6 +20,7 @@ export interface OkxInstrument {
 }
 
 export interface OkxTrade {
+  marketType?: 'SPOT' | 'UM_XPERP';
   instId: string;
   tradeId: string;
   px: string;

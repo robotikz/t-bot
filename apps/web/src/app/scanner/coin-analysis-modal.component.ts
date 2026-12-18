@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, ChangeDetectorRef, Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
-import { ScannerCandidate, ScannerService } from './scanner.service';
+import { ScannerCandidate, ScannerMarketType, ScannerService } from './scanner.service';
 import type { CandlestickSeries, CandlestickData, CrosshairMode } from 'lightweight-charts';
 import {
   formatPrecisionPrice,
@@ -55,9 +55,12 @@ export function formatChartTitle(symbol: string | null | undefined, timeframeLab
   return `${trimmedSymbol} · ${timeframeLabel}`;
 }
 
-export function formatChartExportHeader(symbol: string | null | undefined): string {
+export function formatChartExportHeader(
+  symbol: string | null | undefined,
+  marketType: ScannerMarketType = 'SPOT',
+): string {
   const trimmedSymbol = symbol?.trim() || 'Charts';
-  return `${trimmedSymbol} — Bybit Spot`;
+  return `${trimmedSymbol} — OKX ${marketType === 'SPOT' ? 'Spot' : 'USD UM X-Perps'}`;
 }
 
 export function formatChartTimeAxisLabel(time: any): string {
@@ -172,6 +175,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   readonly formatMarketPrice = formatMarketPrice;
 
   @Input() candidate: ScannerCandidate | null = null;
+  @Input() marketType: ScannerMarketType = 'SPOT';
   @Input() usdcExecution: any | null = null;
   @Input() analysisText: string | null = null;
 
@@ -188,6 +192,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   private resizeObserver: ResizeObserver | null = null;
   private resizeWindowHandler: (() => void) | null = null;
   private themeObserver: MutationObserver | null = null;
+  private chartRequestId = 0;
 
   isChartsLoading = false;
   status1h: 'loading' | 'ready' | 'empty' | 'error' = 'loading';
@@ -197,9 +202,6 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   isAnalysisDataExpanded = true;
   isChartsExpanded = false;
   isRecommendedGridExpanded = false;
-
-  // symbol|timeframe keys for which a history load already succeeded this session
-  private static readonly loadedHistory = new Set<string>();
 
   constructor() {
     this.restoreSectionState();
@@ -218,12 +220,16 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['candidate'] && !changes['candidate'].firstChange) {
+    if (
+      (changes['candidate'] && !changes['candidate'].firstChange) ||
+      (changes['marketType'] && !changes['marketType'].firstChange)
+    ) {
       void this.initOrUpdateCharts();
     }
   }
 
   ngOnDestroy(): void {
+    this.chartRequestId++;
     this.themeObserver?.disconnect();
     this.themeObserver = null;
     this.destroyCharts();
@@ -331,8 +337,15 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   }
 
   private async initOrUpdateCharts(): Promise<void> {
+    const requestId = ++this.chartRequestId;
+    const marketType = this.marketType;
     const symbol = this.candidate?.symbol;
-    if (!symbol) return;
+    if (!symbol) {
+      this.destroyCharts();
+      this.isChartsLoading = false;
+      this.cdr.markForCheck();
+      return;
+    }
 
     const host1 = document.getElementById('chart-1h');
     const host15 = document.getElementById('chart-15m');
@@ -349,6 +362,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
     try {
       // dynamic import to avoid bundler interop problems with lightweight-charts ESM/CJS
       const lc: any = await import('lightweight-charts');
+      if (requestId !== this.chartRequestId || this.marketType !== marketType || this.candidate?.symbol !== symbol) return;
       console.debug('lightweight-charts module:', lc);
       const createChart = lc.createChart ?? lc.default?.createChart;
       const runtimeCrosshairMode = lc.CrosshairMode ?? lc.default?.CrosshairMode;
@@ -421,6 +435,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
 
       this.setupChartResizeObservers(host1, host15);
     } catch (error) {
+      if (requestId !== this.chartRequestId) return;
       // if chart lib missing, notify and bail
       console.error('Chart init error', error);
       this.notify.emit({ message: 'Chart initialization failed', type: 'error' });
@@ -430,11 +445,11 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
     }
 
     // each timeframe is loaded independently; one failing does not affect the other
-    const run1h = this.loadAndRender(symbol, '1h', 100, 3_600_000, 'series1h', (st, msg) => {
+    const run1h = this.loadAndRender(symbol, marketType, requestId, '1h', 100, 'series1h', (st, msg) => {
       this.status1h = st;
       this.status1hMessage = msg;
     }).then(() => {
-      if (this.candidate?.symbol !== symbol) return;
+      if (requestId !== this.chartRequestId || this.candidate?.symbol !== symbol || this.marketType !== marketType) return;
       this.clearPriceLines();
       // draw support/resistance & grid range if present
       const s = this.candidate?.analysis1h?.support ?? this.usdcExecution?.analysis1h?.support;
@@ -444,39 +459,30 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
         this.addPriceLine(this.series1h, r, '#0070f3');
       }
     });
-    const run15m = this.loadAndRender(symbol, '15m', 96, 900_000, 'series15m', (st, msg) => {
+    const run15m = this.loadAndRender(symbol, marketType, requestId, '15m', 96, 'series15m', (st, msg) => {
       this.status15m = st;
       this.status15mMessage = msg;
     });
 
     await Promise.allSettled([run1h, run15m]);
+    if (requestId !== this.chartRequestId) return;
     this.isChartsLoading = false;
     this.cdr.markForCheck();
   }
 
   private async loadAndRender(
     symbol: string,
+    marketType: ScannerMarketType,
+    requestId: number,
     timeframe: string,
     target: number,
-    intervalMs: number,
     seriesKey: 'series1h' | 'series15m',
     setStatus: (st: 'loading' | 'ready' | 'empty' | 'error', msg: string) => void,
   ): Promise<void> {
     const series = this[seriesKey];
-    const stale = () => this.candidate?.symbol !== symbol || this[seriesKey] !== series;
+    const stale = () => requestId !== this.chartRequestId || this.candidate?.symbol !== symbol || this.marketType !== marketType || this[seriesKey] !== series;
     try {
-      let candles = this.validate(await this.fetchCandles(symbol, timeframe, target));
-      const key = `${symbol}|${timeframe}`;
-      const latest = candles.length ? (candles[candles.length - 1].time as number) * 1000 : 0;
-      const fresh = Date.now() - latest <= intervalMs * 3;
-      const sufficient = candles.length >= target && fresh;
-
-      if (!sufficient && !CoinAnalysisModalComponent.loadedHistory.has(key)) {
-        // GET /api/market-data/candles/load: fetches from the broker and upserts (idempotent)
-        await this.loadHistory(symbol, timeframe, target);
-        CoinAnalysisModalComponent.loadedHistory.add(key);
-        candles = this.validate(await this.fetchCandles(symbol, timeframe, target));
-      }
+      const candles = this.validate(await this.fetchCandles(symbol, marketType, timeframe, target));
 
       if (stale() || !series) return;
       if (!candles.length) {
@@ -497,8 +503,10 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   private validate(rows: any[]): CandlestickData[] {
     const byTime = new Map<number, CandlestickData>();
     for (const e of rows) {
-      if (!e?.openTime) continue;
-      const time = Math.floor(new Date(e.openTime).getTime() / 1000);
+      if (e?.timestamp === undefined && !e?.openTime) continue;
+      const time = e.timestamp !== undefined
+        ? Math.floor(Number(e.timestamp) / 1000)
+        : Math.floor(new Date(e.openTime).getTime() / 1000);
       const open = Number(e.open), high = Number(e.high), low = Number(e.low), close = Number(e.close);
       if (![time, open, high, low, close].every(Number.isFinite)) continue;
       byTime.set(time, { time: time as any, open, high, low, close });
@@ -506,22 +514,19 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
     return Array.from(byTime.values()).sort((a, b) => (a.time as number) - (b.time as number));
   }
 
-  private async requestJson(path: string, symbol: string, timeframe: string, limit: number, method: 'GET' | 'POST' = 'GET'): Promise<any[]> {
-    const q = new URLSearchParams({ broker: 'bybit', symbol, timeframe, limit: String(limit) });
-    const res = await fetch(`${path}?${q.toString()}`, { method });
-    if (!res.ok) throw new Error(`${path} failed: HTTP ${res.status}`);
-    const data = await res.json();
-    if (Array.isArray(data)) return data;
-    if (Array.isArray(data?.data)) return data.data;
-    throw new Error(`${path} returned unexpected payload`);
-  }
-
-  private fetchCandles(symbol: string, timeframe: string, limit: number): Promise<any[]> {
-    return this.requestJson('/api/market-data/candles', symbol, timeframe, limit);
-  }
-
-  private async loadHistory(symbol: string, timeframe: string, limit: number): Promise<void> {
-    await this.requestJson('/api/market-data/candles/load', symbol, timeframe, limit, 'POST');
+  private fetchCandles(symbol: string, marketType: ScannerMarketType, timeframe: string, limit: number): Promise<any[]> {
+    const query = new URLSearchParams({
+      timeframe,
+      limit: String(Math.max(100, Math.min(limit, 200))),
+      marketType
+    });
+    return fetch(`/api/market/${encodeURIComponent(symbol)}/candles?${query.toString()}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Market candle request failed: HTTP ${response.status}`);
+        const result = await response.json();
+        if (Array.isArray(result?.candles)) return result.candles;
+        throw new Error('Market candles endpoint returned unexpected payload');
+      });
   }
 
   private addPriceLine(series: any, price: number, color = '#ff0000'): void {

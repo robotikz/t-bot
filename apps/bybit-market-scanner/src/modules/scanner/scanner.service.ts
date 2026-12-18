@@ -6,7 +6,10 @@ import type { AnalysisService } from '../analysis/analysis.service.js';
 import type { ScannerCandidate, ScanResult, UnresolvedInstrument } from './scanner.types.js';
 import type { MarketService } from '../market/market.service.js';
 import type { Timeframe } from '../market/market.types.js';
+import type { MarketType } from '../market/market-data.types.js';
 import { EntryTimingService } from './domain/entry-timing/entry-timing.service.js';
+import { OkxSignalService, type OkxDetectedSignal, type OkxActivitySnapshot } from '../okx/okx-poc.service.js';
+import type { OkxTrade } from '../okx/okx.types.js';
 
 type LegacyMarketService = {
   getUSDTMarkets?: () => ReturnType<MarketService['getMarketsByQuoteCoin']>;
@@ -39,6 +42,8 @@ const ISOLATED_SYMBOL_ERROR_CODES = new Set([
   'MALFORMED_CANDLE',
   'MALFORMED_BYBIT_KLINE',
   'MALFORMED_BYBIT_TICKER',
+  'MALFORMED_OKX_CANDLE',
+  'MALFORMED_OKX_TICKER',
   'INSUFFICIENT_CANDLES',
   'INVALID_SYMBOL'
 ]);
@@ -58,23 +63,48 @@ function resolveStatus(score: number, rejectionReasons: string[]): ScannerCandid
 
 export class ScannerService {
   private readonly entryTimingService: EntryTimingService;
+  private readonly signalMonitor: OkxSignalService;
 
   constructor(
     private readonly marketService: MarketService,
     private readonly analysisService: AnalysisService,
-    private readonly config: AppConfig
+    private readonly config: AppConfig,
+    signalMonitor?: OkxSignalService
   ) {
     this.entryTimingService = new EntryTimingService(config);
+    this.signalMonitor = signalMonitor ?? new OkxSignalService();
+  }
+
+  async startSignalDetection(): Promise<void> {
+    await this.signalMonitor.start();
+  }
+
+  stopSignalDetection(): void {
+    this.signalMonitor.stop();
+  }
+
+  getSignals(marketType?: 'SPOT' | 'UM_XPERP'): OkxDetectedSignal[] {
+    return this.signalMonitor.getSignals(marketType);
+  }
+
+  getSignalActivity(marketType: 'SPOT' | 'UM_XPERP'): OkxActivitySnapshot | null {
+    return this.signalMonitor.getActivityForMarket(marketType);
+  }
+
+  processSignalTrade(trade: OkxTrade): OkxDetectedSignal[] {
+    return this.signalMonitor.processTrade(trade);
   }
 
   async scan(options?: {
     quoteCoin?: string;
+    marketType?: MarketType;
     timeframe?: Timeframe;
     secondaryTimeframe?: Timeframe;
     limit?: number;
     minTurnover?: number;
   }): Promise<ScanResult> {
-    const quoteCoin = (options?.quoteCoin ?? 'USDT').trim().toUpperCase();
+    const marketType = options?.marketType ?? 'BYBIT';
+    const quoteCoin = (options?.quoteCoin ?? (marketType === 'UM_XPERP' ? 'USD' : marketType === 'SPOT' ? 'USDC' : 'USDT')).trim().toUpperCase();
     const primaryTimeframe = options?.timeframe ?? '1h';
     const secondaryTimeframe = options?.secondaryTimeframe ?? '15m';
     const topLimit = Math.max(1, Math.floor(options?.limit ?? this.config.topCandidates));
@@ -83,7 +113,7 @@ export class ScannerService {
     const marketService = this.marketService as MarketService & LegacyMarketService;
     const marketsPromise =
       typeof marketService.getMarketsByQuoteCoin === 'function'
-        ? marketService.getMarketsByQuoteCoin(quoteCoin)
+        ? marketService.getMarketsByQuoteCoin(quoteCoin, marketType)
         : quoteCoin === 'USDT' && typeof marketService.getUSDTMarkets === 'function'
           ? marketService.getUSDTMarkets()
           : quoteCoin === 'USDC' && typeof marketService.getUSDCMarkets === 'function'
@@ -96,7 +126,7 @@ export class ScannerService {
 
     const [markets, tickers] = await Promise.all([
       marketsPromise,
-      this.marketService.getTickers()
+      this.marketService.getTickers(marketType)
     ]);
 
     const tickerBySymbol = new Map(tickers.map((ticker) => [ticker.symbol, ticker]));
@@ -127,7 +157,8 @@ export class ScannerService {
           return await this.analyzeCandidate(symbol, tickerBySymbol, {
             primaryTimeframe,
             secondaryTimeframe,
-            minTurnover
+            minTurnover,
+            marketType
           });
         } catch (error) {
           if (error instanceof ValidationError && ISOLATED_SYMBOL_ERROR_CODES.has(error.code)) {
@@ -165,17 +196,17 @@ export class ScannerService {
   private async analyzeCandidate(
     symbol: string,
     tickerBySymbol: Map<string, ScannerCandidate['market']>,
-    opts: { primaryTimeframe: Timeframe; secondaryTimeframe: Timeframe; minTurnover: number }
+    opts: { primaryTimeframe: Timeframe; secondaryTimeframe: Timeframe; minTurnover: number; marketType: MarketType }
   ): Promise<ScannerCandidate> {
-    const { primaryTimeframe, secondaryTimeframe, minTurnover } = opts;
+    const { primaryTimeframe, secondaryTimeframe, minTurnover, marketType } = opts;
     const market = tickerBySymbol.get(symbol);
     if (!market) {
       throw new Error(`Ticker missing for symbol ${symbol}`);
     }
     const [primaryAnalysis, secondaryAnalysis, candles15m] = await Promise.all([
-      this.analysisService.analyzeSymbol(symbol, primaryTimeframe, { minTurnover }),
-      this.analysisService.analyzeSymbol(symbol, secondaryTimeframe, { minTurnover }),
-      this.marketService.getCandles(symbol, '15m', 80)
+      this.analysisService.analyzeSymbol(symbol, primaryTimeframe, { minTurnover, marketType }),
+      this.analysisService.analyzeSymbol(symbol, secondaryTimeframe, { minTurnover, marketType }),
+      this.marketService.getCandles(symbol, '15m', 80, marketType)
     ]);
 
     const analysisByTimeframe = new Map<Timeframe, typeof primaryAnalysis>([
@@ -184,9 +215,9 @@ export class ScannerService {
     ]);
 
     const analysis1h =
-      analysisByTimeframe.get('1h') ?? (await this.analysisService.analyzeSymbol(symbol, '1h', { minTurnover }));
+      analysisByTimeframe.get('1h') ?? (await this.analysisService.analyzeSymbol(symbol, '1h', { minTurnover, marketType }));
     const analysis15m =
-      analysisByTimeframe.get('15m') ?? (await this.analysisService.analyzeSymbol(symbol, '15m', { minTurnover }));
+      analysisByTimeframe.get('15m') ?? (await this.analysisService.analyzeSymbol(symbol, '15m', { minTurnover, marketType }));
 
     const score = primaryAnalysis.gridScore * 0.7 + secondaryAnalysis.gridScore * 0.3;
     const rejectionReasons = Array.from(
