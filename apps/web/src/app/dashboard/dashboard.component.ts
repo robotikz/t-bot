@@ -59,7 +59,7 @@ interface OkxActivityPayload {
       <h1>Trading Platform MVP</h1>
       <p>Backend status: {{ backendStatus }}</p>
 
-      <details class="dashboard-panel" open>
+      <details class="dashboard-panel" #activityPanel [open]="activityPanelOpen" (toggle)="savePanelState('activity', activityPanel.open)">
         <summary><h2>OKX Live Activity</h2></summary>
         <div class="panel-content activity-panel">
 
@@ -106,7 +106,7 @@ interface OkxActivityPayload {
         </div>
       </details>
 
-      <details class="dashboard-panel" open>
+      <details class="dashboard-panel" #alertsPanel [open]="alertsPanelOpen" (toggle)="savePanelState('alerts', alertsPanel.open)">
         <summary><h2>OKX PUMP/DUMP Alerts</h2></summary>
         <div class="panel-content alerts-panel">
 
@@ -306,6 +306,8 @@ export class DashboardComponent implements OnInit, OnDestroy {
   };
   activityError = false;
   autoScrollPaused = false;
+  activityPanelOpen = this.readPanelState('activity');
+  alertsPanelOpen = this.readPanelState('alerts');
   private signalsSubscription?: Subscription;
   private activitySubscription?: Subscription;
 
@@ -381,6 +383,24 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   toggleAutoScroll(): void {
     this.autoScrollPaused = !this.autoScrollPaused;
+  }
+
+  savePanelState(panel: 'activity' | 'alerts', open: boolean): void {
+    if (panel === 'activity') this.activityPanelOpen = open;
+    else this.alertsPanelOpen = open;
+    try {
+      localStorage.setItem(`okx-dashboard-${panel}-open`, String(open));
+    } catch {
+      // The panel remains usable when browser storage is unavailable.
+    }
+  }
+
+  private readPanelState(panel: 'activity' | 'alerts'): boolean {
+    try {
+      return localStorage.getItem(`okx-dashboard-${panel}-open`) !== 'false';
+    } catch {
+      return true;
+    }
   }
 
   eventIcon(type: ActivityType): string {

@@ -1,9 +1,21 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { afterEach, beforeEach, vi } from 'vitest';
 import { DashboardComponent } from './dashboard.component';
 
 describe('DashboardComponent', () => {
+  beforeEach(() => {
+    localStorage.removeItem('okx-dashboard-activity-open');
+    localStorage.removeItem('okx-dashboard-alerts-open');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.removeItem('okx-dashboard-activity-open');
+    localStorage.removeItem('okx-dashboard-alerts-open');
+  });
+
   it('renders asynchronous scanner responses without a user event', async () => {
     await TestBed.configureTestingModule({
       imports: [DashboardComponent],
@@ -65,6 +77,58 @@ describe('DashboardComponent', () => {
     expect(text).not.toContain('scanner receiving trades');
     expect(text).toContain('Detection criteria unavailable');
     fixture.destroy();
+    http.verify();
+  });
+
+  it('restores each panel independently after recreation', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const http = TestBed.inject(HttpTestingController);
+    const first = TestBed.createComponent(DashboardComponent);
+    first.detectChanges();
+    const panels = first.nativeElement.querySelectorAll('details.dashboard-panel') as NodeListOf<HTMLDetailsElement>;
+    panels[0].open = false;
+    panels[0].dispatchEvent(new Event('toggle'));
+    expect(localStorage.getItem('okx-dashboard-activity-open')).toBe('false');
+    expect(panels[1].open).toBe(true);
+    first.destroy();
+    http.match(() => true).forEach((request) => request.flush({}));
+
+    const restored = TestBed.createComponent(DashboardComponent);
+    restored.detectChanges();
+    const restoredPanels = restored.nativeElement.querySelectorAll('details.dashboard-panel') as NodeListOf<HTMLDetailsElement>;
+    expect(restoredPanels[0].open).toBe(false);
+    expect(restoredPanels[1].open).toBe(true);
+    restoredPanels[1].open = false;
+    restoredPanels[1].dispatchEvent(new Event('toggle'));
+    restoredPanels[0].open = true;
+    restoredPanels[0].dispatchEvent(new Event('toggle'));
+    expect(localStorage.getItem('okx-dashboard-activity-open')).toBe('true');
+    expect(localStorage.getItem('okx-dashboard-alerts-open')).toBe('false');
+    restored.destroy();
+    http.match(() => true).forEach((request) => request.flush({}));
+    http.verify();
+  });
+
+  it('defaults to open and remains usable if storage is blocked', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    fixture.detectChanges();
+    const panels = fixture.nativeElement.querySelectorAll('details.dashboard-panel') as NodeListOf<HTMLDetailsElement>;
+    expect(panels[0].open).toBe(true);
+    panels[0].open = false;
+    expect(() => panels[0].dispatchEvent(new Event('toggle'))).not.toThrow();
+    expect(fixture.componentInstance.activityPanelOpen).toBe(false);
+    fixture.destroy();
+    const http = TestBed.inject(HttpTestingController);
+    http.match(() => true).forEach((request) => request.flush({}));
     http.verify();
   });
 });
