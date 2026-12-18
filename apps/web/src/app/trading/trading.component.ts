@@ -1,4 +1,4 @@
-import { CommonModule } from '@angular/common';
+import { CommonModule, DOCUMENT } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { AfterViewInit, Component, DestroyRef, ElementRef, OnInit, ViewChild, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -13,6 +13,18 @@ import { forkJoin, finalize } from 'rxjs';
 import { TradingApiService, TradingBacktestResult, TradingBroker, TradingCandle, TradingMarket, TradingSignal, TradingStrategy } from './trading-api.service';
 
 type ChartApi = ReturnType<typeof createChart>;
+type MarkerApi = ReturnType<typeof createSeriesMarkers<UTCTimestamp>>;
+
+const CHART_COLORS = {
+  light: {
+    text: '#334155', grid: 'rgba(148, 163, 184, 0.2)', border: '#cbd5e1',
+    up: '#16a34a', down: '#dc2626', fast: '#6366f1', slow: '#f59e0b', rsi: '#7c3aed', equity: '#0f766e',
+  },
+  dark: {
+    text: '#cbd5e1', grid: 'rgba(148, 163, 184, 0.18)', border: '#475569',
+    up: '#4ade80', down: '#f87171', fast: '#a5b4fc', slow: '#fbbf24', rsi: '#c4b5fd', equity: '#5eead4',
+  },
+} as const;
 
 type UiCandle = {
   time: UTCTimestamp;
@@ -65,7 +77,7 @@ type ChartMarker = {
         <form class="form-grid" [formGroup]="form" (ngSubmit)="runBacktest()">
           <mat-form-field appearance="outline">
             <mat-label>Broker</mat-label>
-            <mat-select formControlName="broker" (selectionChange)="onBrokerChange()">
+            <mat-select panelClass="trading-select-panel" formControlName="broker" (selectionChange)="onBrokerChange()">
               @for (broker of brokers; track broker.id) {
                 <mat-option [value]="broker.id">{{ broker.name }}</mat-option>
               }
@@ -79,7 +91,7 @@ type ChartMarker = {
 
           <mat-form-field appearance="outline">
             <mat-label>Timeframe</mat-label>
-            <mat-select formControlName="timeframe">
+            <mat-select panelClass="trading-select-panel" formControlName="timeframe">
               @for (timeframe of timeframes; track timeframe.value) {
                 <mat-option [value]="timeframe.value">{{ timeframe.label }}</mat-option>
               }
@@ -88,7 +100,7 @@ type ChartMarker = {
 
           <mat-form-field appearance="outline">
             <mat-label>Strategy</mat-label>
-            <mat-select formControlName="strategyId">
+            <mat-select panelClass="trading-select-panel" formControlName="strategyId">
               @for (strategy of strategies; track strategy.id) {
                 <mat-option [value]="strategy.id">{{ strategy.name }}</mat-option>
               }
@@ -438,11 +450,13 @@ type ChartMarker = {
       }
     `,
   ],
+  styleUrl: './trading-dark.component.css',
 })
 export class TradingComponent implements OnInit, AfterViewInit {
   private readonly fb = inject(FormBuilder);
   private readonly api = inject(TradingApiService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly document = inject(DOCUMENT);
 
   @ViewChild('mainChartHost') private mainChartHost?: ElementRef<HTMLDivElement>;
   @ViewChild('equityChartHost') private equityChartHost?: ElementRef<HTMLDivElement>;
@@ -486,6 +500,7 @@ export class TradingComponent implements OnInit, AfterViewInit {
   private emaSlowSeries: any = null;
   private rsiSeries: any = null;
   private equitySeries: any = null;
+  private markers: MarkerApi | null = null;
 
   ngOnInit(): void {
     this.loadConfiguration();
@@ -498,6 +513,13 @@ export class TradingComponent implements OnInit, AfterViewInit {
   }
 
   ngAfterViewInit(): void {
+    const root = this.document.documentElement;
+    if (typeof MutationObserver !== 'undefined') {
+      const observer = new MutationObserver(() => this.applyChartTheme());
+      observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+      this.destroyRef.onDestroy(() => observer.disconnect());
+    }
+    this.destroyRef.onDestroy(() => this.clearCharts());
     queueMicrotask(() => this.renderCharts());
   }
 
@@ -645,6 +667,7 @@ export class TradingComponent implements OnInit, AfterViewInit {
   }
 
   private renderCharts(): void {
+    if (this.destroyRef.destroyed) return;
     if (!this.mainChartHost?.nativeElement || !this.result || !this.candles.length || !this.supportsChartRendering()) {
       this.clearCharts();
       return;
@@ -652,28 +675,21 @@ export class TradingComponent implements OnInit, AfterViewInit {
 
     this.clearCharts();
     this.attachResizeObserver();
+    const colors = this.chartColors();
+    const theme = this.chartThemeOptions();
 
     this.mainChart = createChart(this.mainChartHost.nativeElement, {
       width: this.mainChartHost.nativeElement.clientWidth,
       height: 440,
-      layout: {
-        background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: '#334155',
-      },
-      grid: {
-        vertLines: { color: 'rgba(148, 163, 184, 0.2)' },
-        horzLines: { color: 'rgba(148, 163, 184, 0.2)' },
-      },
-      timeScale: { borderColor: '#cbd5e1' },
-      rightPriceScale: { borderColor: '#cbd5e1' },
+      ...theme,
     });
 
     this.mainChartSeries = this.mainChart.addSeries(CandlestickSeries, {
-      upColor: '#16a34a',
-      downColor: '#dc2626',
+      upColor: colors.up,
+      downColor: colors.down,
       borderVisible: false,
-      wickUpColor: '#16a34a',
-      wickDownColor: '#dc2626',
+      wickUpColor: colors.up,
+      wickDownColor: colors.down,
     });
 
     const candleSeries = this.mainChartSeries as {
@@ -681,14 +697,14 @@ export class TradingComponent implements OnInit, AfterViewInit {
     };
 
     candleSeries.setData(this.toCandleSeries(this.candles));
-    createSeriesMarkers(this.mainChartSeries, this.toMarkers(this.result.signals));
+    this.markers = createSeriesMarkers(this.mainChartSeries, this.toMarkers(this.result.signals));
 
     const emaFastSeriesData = this.toIndicatorSeries(this.result.signals, 'emaFast');
     const emaSlowSeriesData = this.toIndicatorSeries(this.result.signals, 'emaSlow');
 
     if (emaFastSeriesData.length) {
       this.emaFastSeries = this.mainChart.addSeries(LineSeries, {
-        color: '#6366f1',
+        color: colors.fast,
         lineWidth: 2,
       });
       this.emaFastSeries.setData(emaFastSeriesData);
@@ -696,7 +712,7 @@ export class TradingComponent implements OnInit, AfterViewInit {
 
     if (emaSlowSeriesData.length) {
       this.emaSlowSeries = this.mainChart.addSeries(LineSeries, {
-        color: '#f59e0b',
+        color: colors.slow,
         lineWidth: 2,
       });
       this.emaSlowSeries.setData(emaSlowSeriesData);
@@ -708,20 +724,11 @@ export class TradingComponent implements OnInit, AfterViewInit {
       this.indicatorChart = createChart(this.indicatorChartHost.nativeElement, {
         width: this.indicatorChartHost.nativeElement.clientWidth,
         height: 220,
-        layout: {
-          background: { type: ColorType.Solid, color: 'transparent' },
-          textColor: '#334155',
-        },
-        grid: {
-          vertLines: { color: 'rgba(148, 163, 184, 0.2)' },
-          horzLines: { color: 'rgba(148, 163, 184, 0.2)' },
-        },
-        timeScale: { borderColor: '#cbd5e1' },
-        rightPriceScale: { borderColor: '#cbd5e1' },
+        ...theme,
       });
 
       this.rsiSeries = this.indicatorChart.addSeries(LineSeries, {
-        color: '#7c3aed',
+        color: colors.rsi,
         lineWidth: 2,
         priceLineVisible: false,
       });
@@ -733,25 +740,42 @@ export class TradingComponent implements OnInit, AfterViewInit {
       this.equityChart = createChart(this.equityChartHost.nativeElement, {
         width: this.equityChartHost.nativeElement.clientWidth,
         height: 300,
-        layout: {
-          background: { type: ColorType.Solid, color: 'transparent' },
-          textColor: '#334155',
-        },
-        grid: {
-          vertLines: { color: 'rgba(148, 163, 184, 0.2)' },
-          horzLines: { color: 'rgba(148, 163, 184, 0.2)' },
-        },
-        timeScale: { borderColor: '#cbd5e1' },
-        rightPriceScale: { borderColor: '#cbd5e1' },
+        ...theme,
       });
 
       this.equitySeries = this.equityChart.addSeries(LineSeries, {
-        color: '#0f766e',
+        color: colors.equity,
         lineWidth: 2,
       });
       this.equitySeries.setData(this.result.equityCurve.map((point) => ({ time: this.toTimestamp(point.timestamp), value: point.equity })));
       this.equityChart.timeScale().fitContent();
     }
+  }
+
+  private chartColors() {
+    return this.document.documentElement.getAttribute('data-theme') === 'dark' ? CHART_COLORS.dark : CHART_COLORS.light;
+  }
+
+  private chartThemeOptions() {
+    const colors = this.chartColors();
+    return {
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: colors.text },
+      grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
+      timeScale: { borderColor: colors.border },
+      rightPriceScale: { borderColor: colors.border },
+    };
+  }
+
+  private applyChartTheme(): void {
+    const colors = this.chartColors();
+    const options = this.chartThemeOptions();
+    for (const chart of [this.mainChart, this.indicatorChart, this.equityChart]) chart?.applyOptions(options);
+    this.mainChartSeries?.applyOptions({ upColor: colors.up, downColor: colors.down, wickUpColor: colors.up, wickDownColor: colors.down });
+    this.emaFastSeries?.applyOptions({ color: colors.fast });
+    this.emaSlowSeries?.applyOptions({ color: colors.slow });
+    this.rsiSeries?.applyOptions({ color: colors.rsi });
+    this.equitySeries?.applyOptions({ color: colors.equity });
+    if (this.result) this.markers?.setMarkers(this.toMarkers(this.result.signals));
   }
 
   private clearCharts(): void {
@@ -766,6 +790,7 @@ export class TradingComponent implements OnInit, AfterViewInit {
     this.emaSlowSeries = null;
     this.rsiSeries = null;
     this.equitySeries = null;
+    this.markers = null;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
   }
@@ -810,7 +835,7 @@ export class TradingComponent implements OnInit, AfterViewInit {
       .map((signal) => ({
         time: this.toTimestamp(signal.timestamp),
         position: signal.type === 'BUY' ? 'belowBar' : 'aboveBar',
-        color: signal.type === 'BUY' ? '#16a34a' : '#dc2626',
+        color: signal.type === 'BUY' ? this.chartColors().up : this.chartColors().down,
         shape: signal.type === 'BUY' ? 'arrowUp' : 'arrowDown',
         text: signal.type,
       }));

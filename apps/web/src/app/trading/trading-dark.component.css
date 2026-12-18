@@ -1,0 +1,51 @@
+:host-context(html[data-theme='dark']) {
+  color: var(--app-text);
+  color-scheme: dark;
+  --mat-sys-surface: #0f172a;
+  --mat-sys-surface-container-low: #0f172a;
+  --mat-sys-surface-container-high: #1e293b;
+  --mat-sys-surface-container-highest: #334155;
+  --mat-sys-on-surface: #e2e8f0;
+  --mat-sys-on-surface-variant: #cbd5e1;
+  --mat-sys-outline: #94a3b8;
+  --mat-sys-outline-variant: #475569;
+  --mat-sys-primary: #a5b4fc;
+  --mat-sys-on-primary: #1e1b4b;
+  --mat-sys-error: #fca5a5;
+}
+
+:host-context(html[data-theme='dark']) .panel {
+  background: var(--app-surface);
+  color: var(--app-text);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
+}
+
+:host-context(html[data-theme='dark']) .eyebrow,
+:host-context(html[data-theme='dark']) .attribution a { color: #a5b4fc; }
+:host-context(html[data-theme='dark']) .subtitle,
+:host-context(html[data-theme='dark']) th { color: var(--app-muted); }
+:host-context(html[data-theme='dark']) .helper,
+:host-context(html[data-theme='dark']) .panel-header p,
+:host-context(html[data-theme='dark']) .attribution,
+:host-context(html[data-theme='dark']) .metric-label,
+:host-context(html[data-theme='dark']) .empty-state { color: var(--app-subtle); }
+:host-context(html[data-theme='dark']) .error-message,
+:host-context(html[data-theme='dark']) .negative { color: #fca5a5; }
+:host-context(html[data-theme='dark']) .positive { color: #6ee7b7; }
+:host-context(html[data-theme='dark']) .status-pill { background: #312e81; color: #e0e7ff; }
+:host-context(html[data-theme='dark']) .status-pill.loading { background: #1e3a8a; color: #dbeafe; }
+:host-context(html[data-theme='dark']) .chart-wrapper { background: #111c2f; }
+:host-context(html[data-theme='dark']) th,
+:host-context(html[data-theme='dark']) td { border-color: var(--app-border); }
+
+/* Select panels are rendered in the CDK overlay, outside the trading host. */
+::ng-deep html[data-theme='dark'] .trading-select-panel {
+  color-scheme: dark;
+  --mat-sys-surface-container: #1e293b;
+  --mat-sys-surface-container-high: #1e293b;
+  --mat-sys-on-surface: #e2e8f0;
+  --mat-sys-on-surface-variant: #cbd5e1;
+  --mat-sys-primary: #a5b4fc;
+  --mat-sys-secondary-container: #334155;
+  --mat-sys-on-secondary-container: #e2e8f0;
+}

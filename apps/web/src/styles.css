@@ -2,6 +2,46 @@
 
 @import '@angular/material/prebuilt-themes/azure-blue.css';
 
+:root {
+  color-scheme: light;
+  --app-background: #eef2ff;
+  --app-surface: #ffffff;
+  --app-surface-muted: #f3f4f6;
+  --app-log-background: #fafafa;
+  --app-text: #0f172a;
+  --app-muted: #475569;
+  --app-subtle: #64748b;
+  --app-border: #e5e7eb;
+  --app-row-border: #f1f5f9;
+  --app-button-border: #d1d5db;
+  --app-error: #b91c1c;
+  --app-event-system: #2563eb;
+  --app-event-trade: #0f766e;
+  --app-event-analysis: #7c3aed;
+  --app-event-filter: #b45309;
+  --app-event-signal: #16a34a;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --app-background: #0b1220;
+  --app-surface: #0f172a;
+  --app-surface-muted: #1e293b;
+  --app-log-background: #111c2f;
+  --app-text: #e2e8f0;
+  --app-muted: #cbd5e1;
+  --app-subtle: #94a3b8;
+  --app-border: #334155;
+  --app-row-border: #263449;
+  --app-button-border: #475569;
+  --app-error: #fca5a5;
+  --app-event-system: #93c5fd;
+  --app-event-trade: #5eead4;
+  --app-event-analysis: #c4b5fd;
+  --app-event-filter: #fcd34d;
+  --app-event-signal: #86efac;
+}
+
 html,
 body {
   height: 100%;
@@ -10,6 +50,6 @@ body {
 body {
   margin: 0;
   font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  background: #eef2ff;
-  color: #0f172a;
+  background: var(--app-background);
+  color: var(--app-text);
 }

@@ -79,6 +79,29 @@ li + li {
   margin-top: 0.2rem;
 }
 
+:host-context([data-theme='dark']) {
+  .analysis-modal-backdrop { background: rgba(0, 0, 0, 0.7); }
+
+  .analysis-modal {
+    background: #0f172a;
+    border-color: #334155;
+    color: #e2e8f0;
+  }
+
+  .info-card {
+    background: #1e293b;
+    border-color: #334155;
+  }
+
+  .modal-close {
+    background: #1e293b;
+    border-color: #475569;
+    color: #e2e8f0;
+  }
+
+  .modal-close:hover { background: #334155; }
+}
+
 @media (min-width: 900px) {
   .scanner-info-grid {
     grid-template-columns: 1fr 1fr;

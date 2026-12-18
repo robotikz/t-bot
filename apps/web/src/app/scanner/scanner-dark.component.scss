@@ -1,0 +1,85 @@
+:host-context([data-theme='dark']) {
+  color: #e2e8f0;
+  background: #0b1220;
+  color-scheme: dark;
+
+  .header p, .filters span, th, .comparison-table th, .sort-indicator {
+    color: #cbd5e1;
+  }
+
+  .filters-summary, .quote-coin-hint, .eyebrow, .symbol-label,
+  .summary-label, .recommendation-grid dt {
+    color: #94a3b8;
+  }
+
+  .filters-panel, .table-section, .details {
+    background: #0f172a;
+    border-color: #334155;
+  }
+
+  .filters-toggle, .quote-coin-chip, .filters select, .filters input,
+  .info-button, .copy-button {
+    background: #1e293b;
+    border-color: #475569;
+    color: #e2e8f0;
+  }
+
+  .filters-toggle:hover, .info-button:hover, .copy-button:hover,
+  .quote-coin-chip:hover {
+    background: #334155;
+  }
+
+  .quote-coin-chip.selected {
+    background: #1e3a8a;
+    border-color: #60a5fa;
+    color: #dbeafe;
+  }
+
+  .table-toolbar, th, td, .comparison-table th, .comparison-table td {
+    border-color: #334155;
+  }
+
+  .table-toolbar h2, .analysis-copy summary, .checks-card summary,
+  .compact-meta, .analysis-copy pre, .recommendation-grid dd {
+    color: #e2e8f0;
+  }
+
+  tbody tr:hover { background: #1e293b; }
+  tbody tr.selected, tbody tr.active { background: #1e3a5f; }
+
+  .analysis-copy, .summary-card {
+    background: #1e293b;
+    border-color: #334155;
+  }
+
+  .execution-panel {
+    background: #172338;
+    border-color: #334155;
+  }
+
+  .execution-header-compact, .symbol-pairs p, .single-symbol, .summary-item {
+    background: #0f172a;
+    border-color: #334155;
+  }
+
+  .recommendation-card {
+    background: #172c4a;
+    border-color: #315681;
+  }
+
+  .positive, .ok-yes { color: #6ee7b7; }
+  .negative, .ok-no, .error { color: #fca5a5; }
+  .status-candidate, .execution-ready, .decision-launch {
+    background: #14532d;
+    color: #bbf7d0;
+  }
+  .status-watch, .execution-wait, .decision-wait {
+    background: #713f12;
+    color: #fef08a;
+  }
+  .status-rejected, .execution-no-entry, .decision-stop {
+    background: #7f1d1d;
+    color: #fecaca;
+  }
+  .toast.error { color: #fff; }
+}

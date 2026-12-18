@@ -9,6 +9,7 @@ describe('coin-analysis-modal chart export', () => {
   let canvasPrototype: any;
   let originalGetContext: any;
   let originalRequestAnimationFrame: typeof requestAnimationFrame;
+  let context: { fillStyle: string; fillRect: ReturnType<typeof vi.fn>; fillText: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     drawImageCalls.length = 0;
@@ -27,23 +28,29 @@ describe('coin-analysis-modal chart export', () => {
       return 0;
     }) as typeof requestAnimationFrame;
 
-    canvasPrototype.getContext = vi.fn(() => ({
+    context = {
       fillStyle: '#fff',
+      fillRect: vi.fn(),
+      fillText: vi.fn((text: string, x: number, y: number) => {
+        fillTextCalls.push({ text, x, y });
+      }),
+    };
+    canvasPrototype.getContext = vi.fn(() => ({
+      ...context,
+      set fillStyle(value: string) { context.fillStyle = value; },
+      get fillStyle() { return context.fillStyle; },
       font: '',
       textBaseline: 'alphabetic',
       imageSmoothingEnabled: false,
       imageSmoothingQuality: 'low',
-      fillRect: vi.fn(),
       drawImage: vi.fn((image: HTMLCanvasElement, x: number, y: number) => {
         drawImageCalls.push({ image, x, y });
-      }),
-      fillText: vi.fn((text: string, x: number, y: number) => {
-        fillTextCalls.push({ text, x, y });
       }),
     }) as any);
   });
 
   afterEach(() => {
+    document.documentElement.removeAttribute('data-theme');
     if (canvasPrototype && originalGetContext) {
       canvasPrototype.getContext = originalGetContext;
     }
@@ -79,5 +86,20 @@ describe('coin-analysis-modal chart export', () => {
     ]);
     expect(exportCanvas?.width).toBe(948);
     expect(exportCanvas?.height).toBe(924);
+    expect(context.fillStyle).toBe('#0f172a');
+  });
+
+  it('uses a matching dark background and title color for chart exports', async () => {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    const screenshot = document.createElement('canvas');
+    const chart = { takeScreenshot: vi.fn(() => screenshot) };
+    let background = '';
+    context.fillRect.mockImplementation(() => { background = context.fillStyle; });
+
+    await buildChartsExportCanvas(chart, chart, 'BTCUSDC');
+
+    expect(background).toBe('#0f172a');
+    expect(context.fillStyle).toBe('#e2e8f0');
+    expect(context.fillText).toHaveBeenCalledTimes(2);
   });
 });

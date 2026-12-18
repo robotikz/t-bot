@@ -1,7 +1,7 @@
 :host {
   display: block;
   min-height: 100vh;
-  background: #eef2ff;
+  background: var(--app-background);
 }
 
 .mat-toolbar {

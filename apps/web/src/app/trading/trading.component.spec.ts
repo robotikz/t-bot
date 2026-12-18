@@ -1,6 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ReactiveFormsModule } from '@angular/forms';
+import { MatSelect } from '@angular/material/select';
+import { By } from '@angular/platform-browser';
 import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { TradingApiService } from './trading-api.service';
@@ -81,6 +83,11 @@ describe('TradingComponent', () => {
 
     fixture = TestBed.createComponent(TradingComponent);
     component = fixture.componentInstance;
+  });
+
+  afterEach(() => {
+    fixture.destroy();
+    document.documentElement.removeAttribute('data-theme');
   });
 
   it('creates the page and validates the backtest form', () => {
@@ -186,5 +193,86 @@ describe('TradingComponent', () => {
     expect(markers).toEqual([
       expect.objectContaining({ text: 'BUY', position: 'belowBar' }),
     ]);
+  });
+
+  it('uses the root theme for initial chart colors and scoped select overlays', () => {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    fixture.detectChanges();
+
+    expect((component as any).chartThemeOptions().layout.textColor).toBe('#cbd5e1');
+    expect((component as any).toMarkers(backtestResult.signals)[0].color).toBe('#4ade80');
+    const selects = fixture.debugElement.queryAll(By.directive(MatSelect));
+    expect(selects).toHaveLength(3);
+    for (const select of selects) expect(select.componentInstance.panelClass).toBe('trading-select-panel');
+
+    document.documentElement.removeAttribute('data-theme');
+    expect((component as any).chartThemeOptions().layout.textColor).toBe('#334155');
+    expect((component as any).toMarkers(backtestResult.signals)[0].color).toBe('#16a34a');
+  });
+
+  it('scopes dark Material colors to the trading select overlay', async () => {
+    fixture.detectChanges();
+    const select = fixture.debugElement.query(By.directive(MatSelect)).componentInstance as MatSelect;
+    select.open();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const panel = document.querySelector<HTMLElement>('.trading-select-panel');
+    expect(panel).not.toBeNull();
+
+    document.documentElement.setAttribute('data-theme', 'dark');
+    expect(getComputedStyle(panel!).getPropertyValue('--mat-sys-surface-container').trim()).toBe('#1e293b');
+    document.documentElement.removeAttribute('data-theme');
+    expect(getComputedStyle(panel!).getPropertyValue('--mat-sys-surface-container').trim()).not.toBe('#1e293b');
+    select.close();
+  });
+
+  it('updates existing charts, series and markers on theme changes and cleans up', async () => {
+    fixture.detectChanges();
+    await Promise.resolve(); // Let the initial chart render finish.
+    const chart = () => ({ applyOptions: vi.fn(), remove: vi.fn() });
+    const main = chart();
+    const indicator = chart();
+    const equity = chart();
+    const candle = { applyOptions: vi.fn() };
+    const fast = { applyOptions: vi.fn() };
+    const slow = { applyOptions: vi.fn() };
+    const rsi = { applyOptions: vi.fn() };
+    const equitySeries = { applyOptions: vi.fn() };
+    const markers = { setMarkers: vi.fn() };
+    Object.assign(component as any, {
+      mainChart: main, indicatorChart: indicator, equityChart: equity,
+      mainChartSeries: candle, emaFastSeries: fast, emaSlowSeries: slow, rsiSeries: rsi, equitySeries, markers,
+      result: backtestResult,
+    });
+
+    document.documentElement.setAttribute('data-theme', 'dark');
+    await Promise.resolve();
+    for (const instance of [main, indicator, equity]) {
+      expect(instance.applyOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+        layout: expect.objectContaining({ textColor: '#cbd5e1' }),
+        timeScale: { borderColor: '#475569' },
+      }));
+    }
+    expect(candle.applyOptions).toHaveBeenLastCalledWith(expect.objectContaining({ upColor: '#4ade80', downColor: '#f87171' }));
+    expect(fast.applyOptions).toHaveBeenLastCalledWith({ color: '#a5b4fc' });
+    expect(slow.applyOptions).toHaveBeenLastCalledWith({ color: '#fbbf24' });
+    expect(rsi.applyOptions).toHaveBeenLastCalledWith({ color: '#c4b5fd' });
+    expect(equitySeries.applyOptions).toHaveBeenLastCalledWith({ color: '#5eead4' });
+    expect(markers.setMarkers).toHaveBeenLastCalledWith([expect.objectContaining({ color: '#4ade80' })]);
+
+    document.documentElement.removeAttribute('data-theme');
+    await Promise.resolve();
+    expect(main.applyOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      layout: expect.objectContaining({ textColor: '#334155' }),
+    }));
+    expect(markers.setMarkers).toHaveBeenLastCalledWith([expect.objectContaining({ color: '#16a34a' })]);
+
+    fixture.destroy();
+    document.documentElement.setAttribute('data-theme', 'dark');
+    await Promise.resolve();
+    expect(main.applyOptions).toHaveBeenCalledTimes(2);
+    expect(main.remove).toHaveBeenCalledOnce();
+    expect(indicator.remove).toHaveBeenCalledOnce();
+    expect(equity.remove).toHaveBeenCalledOnce();
   });
 });

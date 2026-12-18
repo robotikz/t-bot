@@ -154,7 +154,7 @@ interface OkxActivityPayload {
       .card {
         padding: 2rem;
         border-radius: 16px;
-        background: #ffffff;
+        background: var(--app-surface);
         box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
       }
 
@@ -200,7 +200,7 @@ interface OkxActivityPayload {
       }
 
       .error {
-        color: #b91c1c;
+        color: var(--app-error);
       }
 
       .table-wrap {
@@ -216,7 +216,7 @@ interface OkxActivityPayload {
       }
 
       .counter {
-        background: #f3f4f6;
+        background: var(--app-surface-muted);
         border-radius: 999px;
         padding: 0.25rem 0.75rem;
         font-size: 0.85rem;
@@ -227,7 +227,7 @@ interface OkxActivityPayload {
         flex-wrap: wrap;
         gap: 0.35rem 1rem;
         margin-top: 0.75rem;
-        color: #475569;
+        color: var(--app-muted);
         font-size: 0.85rem;
       }
 
@@ -236,8 +236,9 @@ interface OkxActivityPayload {
       }
 
       .mini-btn {
-        border: 1px solid #d1d5db;
-        background: white;
+        border: 1px solid var(--app-button-border);
+        background: var(--app-surface);
+        color: var(--app-text);
         border-radius: 6px;
         padding: 0.25rem 0.5rem;
         cursor: pointer;
@@ -245,13 +246,13 @@ interface OkxActivityPayload {
 
       .activity-log {
         margin-top: 0.5rem;
-        border: 1px solid #e5e7eb;
+        border: 1px solid var(--app-border);
         border-radius: 8px;
         flex: 1;
         min-height: 0;
         overflow: auto;
         font-size: 0.85rem;
-        background: #fafafa;
+        background: var(--app-log-background);
       }
 
       .activity-row {
@@ -259,19 +260,19 @@ interface OkxActivityPayload {
         grid-template-columns: 220px 140px 140px 1fr;
         gap: 0.5rem;
         padding: 0.35rem 0.5rem;
-        border-bottom: 1px solid #f1f5f9;
+        border-bottom: 1px solid var(--app-row-border);
       }
 
       .activity-empty {
         padding: 0.75rem;
-        color: #64748b;
+        color: var(--app-subtle);
       }
 
-      .event-system .event-type { color: #2563eb; }
-      .event-trade-flow .event-type { color: #0f766e; }
-      .event-analysis .event-type { color: #7c3aed; }
-      .event-filter .event-type { color: #b45309; }
-      .event-signal .event-type { color: #16a34a; }
+      .event-system .event-type { color: var(--app-event-system); }
+      .event-trade-flow .event-type { color: var(--app-event-trade); }
+      .event-analysis .event-type { color: var(--app-event-analysis); }
+      .event-filter .event-type { color: var(--app-event-filter); }
+      .event-signal .event-type { color: var(--app-event-signal); }
 
       table {
         width: 100%;
@@ -282,7 +283,7 @@ interface OkxActivityPayload {
       th,
       td {
         padding: 0.5rem;
-        border-bottom: 1px solid #e5e7eb;
+        border-bottom: 1px solid var(--app-border);
         text-align: left;
         white-space: nowrap;
       }

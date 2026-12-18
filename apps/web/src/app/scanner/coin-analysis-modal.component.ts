@@ -18,6 +18,22 @@ const MODAL_SECTIONS_STORAGE_KEY = 'tbot.scanner.modal.sections.v1';
 
 const UTC_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+function isDarkTheme(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark';
+}
+
+function chartThemeOptions() {
+  const dark = isDarkTheme();
+  const gridColor = dark ? '#334155' : '#D6DCDE';
+  const borderColor = dark ? '#64748b' : '#2B2B43';
+  return {
+    layout: { background: { color: dark ? '#0f172a' : '#fff' }, textColor: dark ? '#e2e8f0' : '#333' },
+    grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
+    rightPriceScale: { borderColor },
+    timeScale: { borderColor },
+  };
+}
+
 function formatMarketPrice(value: number | null | undefined): string {
   return formatPrecisionPrice(value);
 }
@@ -115,11 +131,12 @@ export async function buildChartsExportCanvas(
   const ctx = out.getContext('2d');
   if (!ctx) throw new Error('no-canvas-ctx');
 
-  ctx.fillStyle = '#ffffff';
+  const dark = isDarkTheme();
+  ctx.fillStyle = dark ? '#0f172a' : '#ffffff';
   ctx.fillRect(0, 0, width, height);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = dark ? '#e2e8f0' : '#0f172a';
   ctx.font = titleFont;
   ctx.textBaseline = 'top';
 
@@ -147,7 +164,7 @@ export async function buildChartsExportCanvas(
   standalone: true,
   imports: [CommonModule],
   templateUrl: './coin-analysis-modal.component.html',
-  styleUrls: ['./coin-analysis-modal.component.scss'],
+  styleUrls: ['./coin-analysis-modal.component.scss', './coin-analysis-modal-dark.component.scss'],
 })
 export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnDestroy {
   private readonly scannerService = inject(ScannerService);
@@ -170,6 +187,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   priceLines15m: any[] = [];
   private resizeObserver: ResizeObserver | null = null;
   private resizeWindowHandler: (() => void) | null = null;
+  private themeObserver: MutationObserver | null = null;
 
   isChartsLoading = false;
   status1h: 'loading' | 'ready' | 'empty' | 'error' = 'loading';
@@ -188,6 +206,14 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   }
 
   ngAfterViewInit(): void {
+    if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+      this.themeObserver = new MutationObserver(() => {
+        const options = chartThemeOptions();
+        this.chart1h?.applyOptions(options);
+        this.chart15m?.applyOptions(options);
+      });
+      this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
     void this.initOrUpdateCharts();
   }
 
@@ -198,6 +224,8 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   }
 
   ngOnDestroy(): void {
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
     this.destroyCharts();
   }
 
@@ -334,10 +362,12 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
         (this.candidate as any)?.tickSize ?? (this.usdcExecution as any)?.tickSize,
       );
 
+      const themeOptions = chartThemeOptions();
       const sharedChartOptions = {
-        layout: { background: { color: '#fff' }, textColor: '#333' },
+        ...themeOptions,
         crosshair: { mode: runtimeCrosshairMode?.Normal ?? 0 },
         rightPriceScale: {
+          ...themeOptions.rightPriceScale,
           visible: true,
           autoScale: true,
           entireTextOnly: false,
@@ -347,6 +377,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
           },
         },
         timeScale: {
+          ...themeOptions.timeScale,
           timeVisible: true,
           secondsVisible: false,
           tickMarkFormatter: formatChartTimeAxisLabel,

@@ -18,7 +18,7 @@ import { Component } from '@angular/core';
       .card {
         padding: 2rem;
         border-radius: 16px;
-        background: #ffffff;
+        background: var(--app-surface);
         box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
       }
 

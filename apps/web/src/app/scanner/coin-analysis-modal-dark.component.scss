@@ -1,0 +1,31 @@
+:host-context([data-theme='dark']) {
+  .analysis-modal-backdrop { background: rgba(0, 0, 0, 0.7); }
+
+  .analysis-modal, .analysis-modal-header, .collapsible-section {
+    background: #0f172a;
+    color: #e2e8f0;
+    border-color: #334155;
+  }
+
+  .analysis-meta, .summary-label, .collapsible-section summary::after {
+    color: #94a3b8;
+  }
+
+  .summary-card, .chart-card, .modal-analysis pre {
+    background: #1e293b;
+    border-color: #334155;
+    color: #e2e8f0;
+  }
+
+  .summary-card strong, .collapsible-section summary, .modal-close {
+    color: #e2e8f0;
+  }
+
+  .copy-button {
+    background: #1e293b;
+    border-color: #475569;
+    color: #e2e8f0;
+  }
+
+  .copy-button:hover { background: #334155; }
+}

@@ -153,7 +153,7 @@ interface UsdcExecutionSection {
     ScannerInfoDialogComponent,
   ],
   templateUrl: './scanner.component.html',
-  styleUrl: './scanner.component.scss',
+  styleUrls: ['./scanner.component.scss', './scanner-dark.component.scss'],
 })
 export class ScannerComponent {
   private readonly scannerService = inject(ScannerService);

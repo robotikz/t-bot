@@ -49,3 +49,28 @@
   left: 0;
   z-index: 20;
 }
+
+:host-context([data-theme='dark']) {
+  .header-help {
+    background: #1e293b;
+    border-color: #64748b;
+    color: #cbd5e1;
+  }
+
+  .header-help:hover, .header-help:focus-visible {
+    border-color: #93c5fd;
+    color: #fff;
+  }
+
+  .header-help:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+  }
+
+  .column-tooltip {
+    background: #1e293b;
+    border-color: #475569;
+    color: #e2e8f0;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  }
+}
