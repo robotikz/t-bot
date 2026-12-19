@@ -16,6 +16,7 @@
     "scanner:test": "pnpm --dir apps/bybit-market-scanner test",
     "scanner:build": "pnpm --dir apps/bybit-market-scanner build",
     "scanner:lint": "pnpm --dir apps/bybit-market-scanner lint",
+    "dev:manual-okx": "node scripts/dev-manual-okx.mjs",
     "web:start": "pnpm --dir apps/web start",
     "web:build": "pnpm --dir apps/web build",
     "typecheck": "pnpm -r typecheck",
