@@ -158,13 +158,26 @@ test('paginates deterministically, scans only the requested batch, and handles e
 });
 
 test('aborts slow batches without returning partial results', async () => {
+  let fetchStarted = false;
+  let fetchAborted = false;
   const fetchImpl = async (_input, options) => new Promise((_resolve, reject) => {
-    options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    fetchStarted = true;
+    // A real in-flight HTTP request keeps Node alive; AbortSignal.timeout alone does not.
+    const watchdog = setTimeout(() => reject(new Error('mock fetch was not aborted')), 5_000);
+    const onAbort = () => {
+      clearTimeout(watchdog);
+      fetchAborted = true;
+      reject(new Error('aborted'));
+    };
+    if (options.signal.aborted) onAbort();
+    else options.signal.addEventListener('abort', onAbort, { once: true });
   });
   await assert.rejects(
-    () => scanManualOkx({ marketType: 'SPOT', offset: 0, limit: 25 }, { fetchImpl, batchTimeoutMs: 200 }),
+    () => scanManualOkx({ marketType: 'SPOT', offset: 0, limit: 25 }, { fetchImpl, batchTimeoutMs: 1_000 }),
     BatchDeadlineExceeded,
   );
+  assert.equal(fetchStarted, true);
+  assert.equal(fetchAborted, true);
 });
 
 test('retries OKX application rate limits and fails the whole batch when exhausted', async () => {
