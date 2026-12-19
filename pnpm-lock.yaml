@@ -189,6 +189,9 @@ importers:
       '@trading-platform/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      dotenv:
+        specifier: ^16.6.1
+        version: 16.6.1
       fastify:
         specifier: ^5.0.0
         version: 5.12.5
