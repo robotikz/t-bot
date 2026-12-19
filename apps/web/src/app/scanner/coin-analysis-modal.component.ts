@@ -7,6 +7,7 @@ import {
   getPricePrecisionConfig,
   PricePrecisionConfig,
 } from './price-formatter.utils';
+import { buildOkxLiveCandleSubscriptions, buildOkxLiveTickerSubscriptions, OkxLiveTimeframe, parseOkxLiveCandle, parseOkxLiveTicker } from './okx-live-data.utils';
 
 interface ModalSectionsStorage {
   analysisDataExpanded: boolean;
@@ -193,6 +194,17 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   private resizeWindowHandler: (() => void) | null = null;
   private themeObserver: MutationObserver | null = null;
   private chartRequestId = 0;
+  private liveSessionId = 0;
+  private liveSocket: WebSocket | null = null;
+  private liveCandleSocket: WebSocket | null = null;
+  private readonly liveConnectTimers = new Set<ReturnType<typeof setTimeout>>();
+  private liveReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private liveFallbackTimer: ReturnType<typeof setInterval> | null = null;
+  private liveReconnectDelayMs = 2_000;
+  private fallbackRequestId = 0;
+  private readonly latestCandleTime: Record<OkxLiveTimeframe, number> = { '1h': 0, '15m': 0 };
+  livePrice: number | null = null;
+  liveDataStatus: 'CONNECTING' | 'LIVE' | 'REST FALLBACK' = 'CONNECTING';
 
   isChartsLoading = false;
   status1h: 'loading' | 'ready' | 'empty' | 'error' = 'loading';
@@ -230,6 +242,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
 
   ngOnDestroy(): void {
     this.chartRequestId++;
+    this.stopLiveData();
     this.themeObserver?.disconnect();
     this.themeObserver = null;
     this.destroyCharts();
@@ -340,6 +353,10 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
     const requestId = ++this.chartRequestId;
     const marketType = this.marketType;
     const symbol = this.candidate?.symbol;
+    this.stopLiveData();
+    this.livePrice = this.candidate?.market.lastPrice ?? null;
+    this.latestCandleTime['1h'] = 0;
+    this.latestCandleTime['15m'] = 0;
     if (!symbol) {
       this.destroyCharts();
       this.isChartsLoading = false;
@@ -467,6 +484,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
     await Promise.allSettled([run1h, run15m]);
     if (requestId !== this.chartRequestId) return;
     this.isChartsLoading = false;
+    this.startLiveData(symbol, marketType);
     this.cdr.markForCheck();
   }
 
@@ -489,6 +507,8 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
         setStatus('empty', `No ${timeframe.toUpperCase()} candle history available for ${symbol}.`);
       } else {
         series.setData(candles as any);
+        const liveTimeframe: OkxLiveTimeframe = timeframe === '1h' ? '1h' : '15m';
+        this.latestCandleTime[liveTimeframe] = Number(candles[candles.length - 1].time);
         (seriesKey === 'series1h' ? this.chart1h : this.chart15m)?.timeScale().fitContent();
         setStatus('ready', '');
       }
@@ -498,6 +518,189 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
       setStatus('error', `Failed to load ${timeframe.toUpperCase()} candles.`);
     }
     this.cdr.markForCheck();
+  }
+
+  private startLiveData(symbol: string, marketType: ScannerMarketType): void {
+    const sessionId = ++this.liveSessionId;
+    this.liveReconnectDelayMs = 2_000;
+    this.openLiveSockets(sessionId, symbol, marketType);
+  }
+
+  private openLiveSockets(sessionId: number, symbol: string, marketType: ScannerMarketType): void {
+    if (sessionId !== this.liveSessionId) return;
+    if (typeof WebSocket === 'undefined') {
+      this.startRestFallback(sessionId, symbol, marketType);
+      return;
+    }
+
+    this.liveDataStatus = 'CONNECTING';
+    this.cdr.markForCheck();
+
+    this.openLiveDataSocket(sessionId, symbol, marketType, 'ticker');
+    this.openLiveDataSocket(sessionId, symbol, marketType, 'candles');
+  }
+
+  private openLiveDataSocket(
+    sessionId: number,
+    symbol: string,
+    marketType: ScannerMarketType,
+    stream: 'ticker' | 'candles',
+  ): void {
+    const isTicker = stream === 'ticker';
+    const existingSocket = isTicker ? this.liveSocket : this.liveCandleSocket;
+    if (existingSocket && existingSocket.readyState < WebSocket.CLOSING) return;
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(isTicker ? 'wss://wseea.okx.com/ws/v5/public' : 'wss://wseea.okx.com/ws/v5/business');
+    } catch {
+      this.startRestFallback(sessionId, symbol, marketType);
+      this.scheduleLiveReconnect(sessionId, symbol, marketType);
+      return;
+    }
+    if (isTicker) this.liveSocket = socket;
+    else this.liveCandleSocket = socket;
+    const ownsSocket = () => sessionId === this.liveSessionId && (isTicker ? this.liveSocket : this.liveCandleSocket) === socket;
+    const connectTimer = setTimeout(() => {
+      this.liveConnectTimers.delete(connectTimer);
+      if (ownsSocket() && socket.readyState === WebSocket.CONNECTING) socket.close();
+    }, 10_000);
+    this.liveConnectTimers.add(connectTimer);
+
+    socket.onopen = () => {
+      if (!ownsSocket()) return;
+      clearTimeout(connectTimer);
+      this.liveConnectTimers.delete(connectTimer);
+      const args = isTicker ? buildOkxLiveTickerSubscriptions(symbol) : buildOkxLiveCandleSubscriptions(symbol);
+      socket.send(JSON.stringify({ op: 'subscribe', args }));
+      if (this.liveSocket?.readyState === WebSocket.OPEN && this.liveCandleSocket?.readyState === WebSocket.OPEN) {
+        this.fallbackRequestId++;
+        this.liveReconnectDelayMs = 2_000;
+        this.stopRestFallback();
+        this.liveDataStatus = 'LIVE';
+        this.cdr.markForCheck();
+      }
+    };
+    socket.onmessage = (event: MessageEvent) => {
+      if (ownsSocket()) this.handleLiveMessage(event.data, symbol);
+    };
+    socket.onerror = () => socket.close();
+    socket.onclose = () => {
+      clearTimeout(connectTimer);
+      this.liveConnectTimers.delete(connectTimer);
+      if (!ownsSocket()) return;
+      if (isTicker) this.liveSocket = null;
+      else this.liveCandleSocket = null;
+      const sibling = isTicker ? this.liveCandleSocket : this.liveSocket;
+      this.liveSocket = null;
+      this.liveCandleSocket = null;
+      sibling?.close();
+      this.startRestFallback(sessionId, symbol, marketType);
+      this.scheduleLiveReconnect(sessionId, symbol, marketType);
+    };
+  }
+
+  private handleLiveMessage(raw: unknown, symbol: string): void {
+    try {
+      const message = JSON.parse(String(raw)) as {
+        arg?: { channel?: string; instId?: string };
+        data?: unknown[];
+      };
+      if (message.arg?.instId !== symbol || !Array.isArray(message.data)) return;
+      if (message.arg.channel === 'tickers') {
+        const price = parseOkxLiveTicker(message.data[0]);
+        if (price !== null) {
+          this.livePrice = price;
+          this.cdr.markForCheck();
+        }
+        return;
+      }
+
+      const timeframe = message.arg.channel === 'candle1H' ? '1h' : message.arg.channel === 'candle15m' ? '15m' : null;
+      if (!timeframe) return;
+      const candle = parseOkxLiveCandle(message.data[0]);
+      const series = timeframe === '1h' ? this.series1h : this.series15m;
+      if (!candle || !series || (candle.time as number) < this.latestCandleTime[timeframe]) return;
+      try {
+        series.update(candle as any);
+        this.latestCandleTime[timeframe] = candle.time as number;
+      } catch {
+        // A late duplicate/out-of-order candle must not disrupt live charts.
+      }
+    } catch {
+      // Ignore malformed public-stream frames.
+    }
+  }
+
+  private startRestFallback(sessionId: number, symbol: string, marketType: ScannerMarketType): void {
+    if (sessionId !== this.liveSessionId || this.liveFallbackTimer) return;
+    this.liveDataStatus = 'REST FALLBACK';
+    this.refreshLiveRestData(sessionId, symbol, marketType);
+    this.liveFallbackTimer = setInterval(() => this.refreshLiveRestData(sessionId, symbol, marketType), 30_000);
+    this.cdr.markForCheck();
+  }
+
+  private async refreshLiveRestData(sessionId: number, symbol: string, marketType: ScannerMarketType): Promise<void> {
+    const requestId = ++this.fallbackRequestId;
+    try {
+      const tickerQuery = new URLSearchParams({ marketType });
+      const tickerResponse = await fetch(`/api/market/${encodeURIComponent(symbol)}?${tickerQuery}`);
+      if (!tickerResponse.ok) throw new Error(`Ticker request failed: HTTP ${tickerResponse.status}`);
+      const tickerPayload = await tickerResponse.json();
+      if (sessionId !== this.liveSessionId || requestId !== this.fallbackRequestId || this.candidate?.symbol !== symbol || this.marketType !== marketType) return;
+      const price = Number(tickerPayload?.ticker?.lastPrice);
+      if (Number.isFinite(price) && price > 0) this.livePrice = price;
+
+      await Promise.all(([
+        ['1h', this.series1h],
+        ['15m', this.series15m],
+      ] as const).map(async ([timeframe, series]) => {
+        const query = new URLSearchParams({ timeframe, limit: timeframe === '1h' ? '100' : '100', marketType });
+        const response = await fetch(`/api/market/${encodeURIComponent(symbol)}/candles?${query}`);
+        if (!response.ok) return;
+        const payload = await response.json();
+        const candles = this.validate(Array.isArray(payload?.candles) ? payload.candles : []);
+        if (sessionId !== this.liveSessionId || requestId !== this.fallbackRequestId || this.candidate?.symbol !== symbol || this.marketType !== marketType || !series || candles.length === 0) return;
+        const latest = candles[candles.length - 1];
+        if (Number(latest.time) >= this.latestCandleTime[timeframe]) {
+          series.update(latest as any);
+          this.latestCandleTime[timeframe] = Number(latest.time);
+        }
+      }));
+      if (sessionId === this.liveSessionId) this.cdr.markForCheck();
+    } catch {
+      // Keep the last known values and retry on the next bounded fallback interval.
+    }
+  }
+
+  private scheduleLiveReconnect(sessionId: number, symbol: string, marketType: ScannerMarketType): void {
+    if (sessionId !== this.liveSessionId || this.liveReconnectTimer) return;
+    const delay = this.liveReconnectDelayMs;
+    this.liveReconnectDelayMs = Math.min(this.liveReconnectDelayMs * 2, 30_000);
+    this.liveReconnectTimer = setTimeout(() => {
+      this.liveReconnectTimer = null;
+      this.openLiveSockets(sessionId, symbol, marketType);
+    }, delay);
+  }
+
+  private stopRestFallback(): void {
+    if (this.liveFallbackTimer) clearInterval(this.liveFallbackTimer);
+    this.liveFallbackTimer = null;
+  }
+
+  private stopLiveData(): void {
+    this.liveSessionId++;
+    this.stopRestFallback();
+    if (this.liveReconnectTimer) clearTimeout(this.liveReconnectTimer);
+    this.liveReconnectTimer = null;
+    for (const timer of this.liveConnectTimers) clearTimeout(timer);
+    this.liveConnectTimers.clear();
+    this.fallbackRequestId++;
+    const socket = this.liveSocket;
+    const candleSocket = this.liveCandleSocket;
+    this.liveSocket = null;
+    this.liveCandleSocket = null;
+    if (socket && typeof WebSocket !== 'undefined' && socket.readyState < WebSocket.CLOSING) socket.close();
+    if (candleSocket && typeof WebSocket !== 'undefined' && candleSocket.readyState < WebSocket.CLOSING) candleSocket.close();
   }
 
   private validate(rows: any[]): CandlestickData[] {

@@ -3,7 +3,8 @@
     <header class="analysis-modal-header">
       <h2>{{ candidate?.symbol }}</h2>
       <div class="analysis-meta">
-        <span>Price: {{ formatMarketPrice(candidate?.market.lastPrice) }}</span>
+        <span>Price: {{ formatMarketPrice(livePrice ?? candidate?.market.lastPrice) }}</span>
+        <span>Market data: {{ liveDataStatus }}</span>
         <span>Status: <strong>{{ candidate?.status }}</strong></span>
         <span>Score: {{ candidate?.score | number: '1.2-2' }}</span>
       </div>
