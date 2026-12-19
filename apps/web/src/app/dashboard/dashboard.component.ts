@@ -33,6 +33,40 @@ interface ScalpingSignal {
   turnoverEstimated: boolean;
 }
 
+interface ManualOkxSignal {
+  instrument: string;
+  marketType: 'SPOT' | 'UM_XPERP';
+  direction: 'PUMP' | 'DUMP';
+  priceChangePercent: number;
+  volumeRatio: number;
+  turnover: number;
+  turnoverCurrency: 'USDC' | 'USD';
+  timestamp: string;
+}
+
+interface ManualOkxScanResponse {
+  scanTimestamp: string;
+  marketType: 'SPOT' | 'UM_XPERP';
+  scannedInstruments: number;
+  totalInstruments: number;
+  universeVersion: string;
+  offset: number;
+  nextOffset: number | null;
+  batchComplete: boolean;
+  signals: ManualOkxSignal[];
+  skippedInstruments: { instrument: string; reason: string }[];
+  errors: { scope: string; instrument?: string; message: string }[];
+}
+
+interface ManualOkxScanResult {
+  scanTimestamp: string;
+  instrumentsDiscovered: { spotUsdc: number; usdUmXperp: number };
+  instrumentsChecked: number;
+  signals: ManualOkxSignal[];
+  skippedInstruments: { instrument: string; reason: string }[];
+  errors: { scope: string; instrument?: string; message: string }[];
+}
+
 interface ApiEnvelope<T> {
   data: T;
 }
@@ -78,6 +112,61 @@ interface OkxActivityPayload {
     <section class="card">
       <h1>Trading Platform MVP</h1>
       <p>Backend status: {{ backendStatus }}</p>
+
+      <details class="dashboard-panel manual-scanner-panel">
+        <summary><h2>Manual OKX Scanner</h2></summary>
+        <div class="panel-content manual-scanner-content">
+          <div class="manual-scan-controls">
+            <button type="button" class="mini-btn scan-button" [disabled]="manualScanLoading" (click)="runManualScan()">
+              {{ manualScanLoading ? 'SCANNING…' : 'SCAN' }}
+            </button>
+            <label>Batch size <input type="number" min="1" max="25" step="1" [value]="manualScanBatchSize" [disabled]="manualScanLoading" (change)="manualScanBatchSize = +$any($event.target).value" /></label>
+            <button *ngIf="manualScanLoading" type="button" class="mini-btn" [disabled]="manualScanStopping" (click)="stopManualScan()">{{ manualScanStopping ? 'STOPPING…' : 'STOP' }}</button>
+            <span *ngIf="manualScanLoading" role="status">
+              {{ manualScanStopping ? 'Stopping after the current batch…' : 'Scanning completed 1-minute candles…' }}
+              {{ manualScanScanned }} / {{ manualScanTotal }} instruments · {{ manualScanPercent }}%
+              <ng-container *ngIf="!manualScanTotalDiscovered"> of known markets · Discovering total</ng-container>
+            </span>
+          </div>
+          <p *ngIf="manualScanTimestamp">Last scan: {{ manualScanTimestamp }}</p>
+          <p *ngIf="manualScanResult">
+            Instruments checked: {{ manualScanResult.instrumentsChecked }}
+            ({{ manualScanResult.instrumentsDiscovered.spotUsdc }} Spot USDC,
+            {{ manualScanResult.instrumentsDiscovered.usdUmXperp }} USD UM X-Perps) ·
+            Signals: {{ manualScanResult.signals.length }} ·
+            Skipped: {{ manualScanResult.skippedInstruments.length }} ·
+            Errors: {{ manualScanResult.errors.length }}
+          </p>
+          <p *ngIf="manualScanError" class="error" role="alert">{{ manualScanError }}</p>
+          <div *ngIf="manualScanResult?.errors?.length" class="manual-scan-issues">
+            <p *ngFor="let issue of manualScanResult?.errors">{{ issue.instrument || issue.scope }}: {{ issue.message }}</p>
+          </div>
+          <details *ngIf="manualScanResult?.skippedInstruments?.length" class="manual-scan-issues">
+            <summary>Skipped instruments and reasons</summary>
+            <p *ngFor="let issue of manualScanResult?.skippedInstruments">{{ issue.instrument }}: {{ issue.reason }}</p>
+          </details>
+          <div *ngIf="manualScanResult?.signals?.length" class="table-wrap">
+            <table aria-label="Manual OKX scan signals">
+              <thead><tr>
+                <th>Instrument</th><th>Market Type</th><th>Direction</th><th>Price Change %</th>
+                <th>Volume Ratio</th><th>Turnover</th><th>Timestamp</th>
+              </tr></thead>
+              <tbody>
+                <tr *ngFor="let signal of manualScanResult?.signals">
+                  <td>{{ signal.instrument }}</td>
+                  <td>{{ signal.marketType }}</td>
+                  <td>{{ signal.direction }}</td>
+                  <td>{{ formatNumber(signal.priceChangePercent, 3) }}</td>
+                  <td>{{ formatNumber(signal.volumeRatio, 3) }}×</td>
+                  <td>{{ formatNumber(signal.turnover, 2) }} {{ signal.turnoverCurrency }}</td>
+                  <td>{{ signal.timestamp }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p *ngIf="manualScanResult && manualScanResult.signals.length === 0 && !manualScanLoading">No PUMP/DUMP signals detected in the completed candles.</p>
+        </div>
+      </details>
 
       <details class="dashboard-panel" #activityPanel [open]="activityPanelOpen" (toggle)="savePanelState('activity', activityPanel.open)">
         <summary><h2>OKX Live Activity</h2></summary>
@@ -234,6 +323,37 @@ interface OkxActivityPayload {
         margin-top: 1.5rem;
       }
 
+      .manual-scanner-content {
+        display: grid;
+        gap: 0.65rem;
+        min-height: 0;
+        height: auto;
+        resize: none;
+      }
+
+      .manual-scan-controls {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+      }
+
+      .scan-button {
+        padding: 0.55rem 1.2rem;
+        font-weight: 700;
+      }
+
+      .scan-button:disabled {
+        cursor: wait;
+        opacity: 0.65;
+      }
+
+      .manual-scan-issues {
+        max-height: 10rem;
+        overflow: auto;
+        color: var(--app-muted);
+        font-size: 0.85rem;
+      }
+
       summary {
         cursor: pointer;
       }
@@ -365,15 +485,30 @@ export class DashboardComponent implements OnInit, OnDestroy {
     dumpAlerts: 0,
   };
   activityError = false;
+  manualScanBatchSize = 25;
+  manualScanLoading = false;
+  manualScanStopping = false;
+  manualScanScanned = 0;
+  manualScanTotal = 0;
+  manualScanTotalDiscovered = false;
+  manualScanTimestamp = '';
+  manualScanError = '';
+  manualScanResult: ManualOkxScanResult | null = null;
   autoScrollPaused = false;
   activityPanelOpen = this.readPanelState('activity');
   alertsPanelOpen = this.readPanelState('alerts');
   private signalsSubscription?: Subscription;
   private activitySubscription?: Subscription;
+  private manualScanRequest?: Subscription;
+  private manualScanRetryTimer?: ReturnType<typeof setTimeout>;
+  private readonly manualScanMaxRetries = 2;
   private readonly signalModeSelection = new BehaviorSubject<SignalMode>('PUMP_DUMP');
 
   get signalMode(): SignalMode { return this.signalModeSelection.value; }
   get hasEstimatedTurnover(): boolean { return this.scalpingSignals.some((signal) => signal.turnoverEstimated === true); }
+  get manualScanPercent(): number {
+    return this.manualScanTotal > 0 ? Math.floor((this.manualScanScanned / this.manualScanTotal) * 100) : 0;
+  }
 
   setSignalMode(mode: string): void {
     if ((mode === 'PUMP_DUMP' || mode === 'SCALPING') && mode !== this.signalMode) this.signalModeSelection.next(mode);
@@ -462,6 +597,134 @@ export class DashboardComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.signalsSubscription?.unsubscribe();
     this.activitySubscription?.unsubscribe();
+    this.manualScanRequest?.unsubscribe();
+    if (this.manualScanRetryTimer !== undefined) clearTimeout(this.manualScanRetryTimer);
+    this.manualScanLoading = false;
+  }
+
+  runManualScan(): void {
+    if (this.manualScanLoading) return;
+    if (!Number.isSafeInteger(this.manualScanBatchSize) || this.manualScanBatchSize < 1 || this.manualScanBatchSize > 25) {
+      this.manualScanError = 'Manual OKX scan failed: Invalid batch size.';
+      return;
+    }
+    this.manualScanLoading = true;
+    this.manualScanStopping = false;
+    this.manualScanError = '';
+    this.manualScanScanned = 0;
+    this.manualScanTotal = 0;
+    this.manualScanTotalDiscovered = false;
+    const result: ManualOkxScanResult = {
+      scanTimestamp: '', instrumentsDiscovered: { spotUsdc: 0, usdUmXperp: 0 }, instrumentsChecked: 0,
+      signals: [], skippedInstruments: [], errors: [],
+    };
+    const totals: Partial<Record<'SPOT' | 'UM_XPERP', number>> = {};
+    const versions: Partial<Record<'SPOT' | 'UM_XPERP', string>> = {};
+    const limit = this.manualScanBatchSize;
+
+    const requestBatch = (marketType: 'SPOT' | 'UM_XPERP', offset: number, retries: number): void => {
+      let response: ManualOkxScanResponse | undefined;
+      const request = new Subscription();
+      this.manualScanRequest = request;
+      request.add(this.http.post<ManualOkxScanResponse>('/api/manualOkxScan', { marketType, offset, limit }, { timeout: 50_000 }).subscribe({
+        next: (batch) => { response = batch; },
+        complete: () => {
+          this.manualScanRequest = undefined;
+          if (this.manualScanStopping) return this.finishManualScan();
+          if (!this.validManualBatch(response, marketType, offset, limit, totals[marketType], versions[marketType])) {
+            this.manualScanError = 'Manual OKX scan failed: Invalid batch response or pagination.';
+            return this.finishManualScan();
+          }
+          const batch = response!;
+          totals[marketType] = batch.totalInstruments;
+          versions[marketType] = batch.universeVersion;
+          result.scanTimestamp = batch.scanTimestamp;
+          result.instrumentsDiscovered.spotUsdc = totals.SPOT ?? 0;
+          result.instrumentsDiscovered.usdUmXperp = totals.UM_XPERP ?? 0;
+          result.instrumentsChecked += batch.scannedInstruments;
+          result.signals.push(...batch.signals);
+          result.skippedInstruments.push(...batch.skippedInstruments);
+          result.errors.push(...batch.errors);
+          this.manualScanScanned = result.instrumentsChecked;
+          this.manualScanTotal = (totals.SPOT ?? 0) + (totals.UM_XPERP ?? 0);
+          this.manualScanTotalDiscovered = totals.UM_XPERP !== undefined;
+          this.changeDetector.markForCheck();
+          if (batch.nextOffset !== null) return requestBatch(marketType, batch.nextOffset, 0);
+          if (marketType === 'SPOT') return requestBatch('UM_XPERP', 0, 0);
+          result.signals.sort((a, b) => Math.abs(b.priceChangePercent) - Math.abs(a.priceChangePercent));
+          this.manualScanResult = result;
+          this.manualScanTimestamp = result.scanTimestamp;
+          this.finishManualScan();
+        },
+        error: (error: unknown) => {
+          this.manualScanRequest = undefined;
+          if (this.manualScanStopping) return this.finishManualScan();
+          if (retries < this.manualScanMaxRetries) {
+            this.manualScanRetryTimer = setTimeout(() => {
+              this.manualScanRetryTimer = undefined;
+              requestBatch(marketType, offset, retries + 1);
+            }, Math.min(1000 * 2 ** retries, 4000));
+          } else {
+            this.manualScanError = this.manualScanErrorMessage(error);
+            this.finishManualScan();
+          }
+          this.changeDetector.markForCheck();
+        },
+      }));
+    };
+    requestBatch('SPOT', 0, 0);
+  }
+
+  stopManualScan(): void {
+    if (!this.manualScanLoading || this.manualScanStopping) return;
+    this.manualScanStopping = true;
+    if (this.manualScanRetryTimer !== undefined) {
+      clearTimeout(this.manualScanRetryTimer);
+      this.manualScanRetryTimer = undefined;
+      this.finishManualScan();
+    }
+    this.changeDetector.markForCheck();
+  }
+
+  private finishManualScan(): void {
+    this.manualScanLoading = false;
+    this.manualScanStopping = false;
+    this.changeDetector.markForCheck();
+  }
+
+  private validManualBatch(batch: ManualOkxScanResponse | undefined, marketType: 'SPOT' | 'UM_XPERP', offset: number, limit: number, previousTotal: number | undefined, previousVersion: string | undefined): boolean {
+    if (!batch || typeof batch !== 'object' || typeof batch.scanTimestamp !== 'string' || !batch.scanTimestamp.trim() ||
+        batch.marketType !== marketType || batch.offset !== offset || batch.batchComplete !== true ||
+        typeof batch.universeVersion !== 'string' || !batch.universeVersion ||
+        (previousVersion !== undefined && batch.universeVersion !== previousVersion) ||
+        !Number.isSafeInteger(batch.totalInstruments) || batch.totalInstruments < 0 ||
+        !Number.isSafeInteger(batch.scannedInstruments) || batch.scannedInstruments < 0 || batch.scannedInstruments > limit ||
+        (previousTotal !== undefined && batch.totalInstruments !== previousTotal) ||
+        offset + batch.scannedInstruments > batch.totalInstruments ||
+        !Array.isArray(batch.signals) || !Array.isArray(batch.skippedInstruments) || !Array.isArray(batch.errors)) return false;
+    if (!batch.signals.every((signal) => signal && typeof signal.instrument === 'string' && signal.marketType === marketType &&
+      (signal.direction === 'PUMP' || signal.direction === 'DUMP') && Number.isFinite(signal.priceChangePercent) &&
+      Number.isFinite(signal.volumeRatio) && Number.isFinite(signal.turnover) &&
+      (signal.turnoverCurrency === 'USDC' || signal.turnoverCurrency === 'USD') && typeof signal.timestamp === 'string') ||
+      !batch.skippedInstruments.every((item) => item && typeof item.instrument === 'string' && typeof item.reason === 'string') ||
+      !batch.errors.every((item) => item && typeof item.scope === 'string' && typeof item.message === 'string' &&
+        (item.instrument === undefined || typeof item.instrument === 'string'))) return false;
+    const end = offset + batch.scannedInstruments;
+    return batch.nextOffset === null
+      ? batch.batchComplete && end === batch.totalInstruments
+      : Number.isSafeInteger(batch.nextOffset) && batch.nextOffset === end && end > offset && end < batch.totalInstruments;
+  }
+
+  private manualScanErrorMessage(error: unknown): string {
+    if (error && typeof error === 'object' && 'error' in error) {
+      const body = (error as { error?: unknown }).error;
+      if (body && typeof body === 'object' && 'errors' in body) {
+        const errors = (body as { errors?: unknown }).errors;
+        const item = Array.isArray(errors) ? errors.find((entry) => entry && typeof entry.message === 'string' && entry.message) : undefined;
+        if (item) return `Manual OKX scan failed: ${item.message}`;
+      }
+    }
+    return 'Manual OKX scan failed. Check connectivity and try again.';
   }
 
   toggleAutoScroll(): void {

@@ -1,4 +1,12 @@
 {
+  "/api/manualOkxScan": {
+    "target": "http://127.0.0.1:5001",
+    "secure": false,
+    "changeOrigin": true,
+    "pathRewrite": {
+      "^/api/manualOkxScan": "/demo-tbot/europe-west2/manualOkxScan"
+    }
+  },
   "/api/market-data": {
     "target": "http://localhost:3001",
     "secure": false,

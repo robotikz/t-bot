@@ -1,4 +1,15 @@
 {
+  "functions": {
+    "source": "apps/functions",
+    "codebase": "default",
+    "ignore": [
+      "node_modules",
+      ".git",
+      "firebase-debug.log",
+      "firebase-debug.*.log"
+    ],
+    "predeploy": ["pnpm --dir apps/functions build"]
+  },
   "hosting": {
     "public": "apps/web/dist/web/browser",
     "ignore": [
@@ -7,6 +18,13 @@
       "**/node_modules/**"
     ],
     "rewrites": [
+      {
+        "source": "/api/manualOkxScan",
+        "function": {
+          "functionId": "manualOkxScan",
+          "region": "europe-west2"
+        }
+      },
       {
         "source": "/api/market-data/**",
         "run": {

@@ -1,0 +1,19 @@
+{
+  "name": "manual-okx-scan-functions",
+  "private": true,
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm build && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "firebase-functions": "^6.4.0"
+  },
+  "devDependencies": {
+    "firebase-admin": "^13.0.0",
+    "typescript": "~6.0.2"
+  }
+}

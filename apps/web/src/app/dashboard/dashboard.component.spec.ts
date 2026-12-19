@@ -47,7 +47,7 @@ describe('DashboardComponent', () => {
     expect(text).toContain('Turnover ratio: ≥ 2×');
     expect(text).toContain('750 USDC');
     expect(text).toContain('median of 20 completed windows');
-    const panels = fixture.nativeElement.querySelectorAll('details.dashboard-panel') as NodeListOf<HTMLDetailsElement>;
+    const panels = fixture.nativeElement.querySelectorAll('details.dashboard-panel:not(.manual-scanner-panel)') as NodeListOf<HTMLDetailsElement>;
     expect(panels.length).toBe(2);
     expect(panels[0].open).toBe(true);
     expect(panels[1].open).toBe(true);
@@ -90,7 +90,7 @@ describe('DashboardComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     const first = TestBed.createComponent(DashboardComponent);
     first.detectChanges();
-    const panels = first.nativeElement.querySelectorAll('details.dashboard-panel') as NodeListOf<HTMLDetailsElement>;
+    const panels = first.nativeElement.querySelectorAll('details.dashboard-panel:not(.manual-scanner-panel)') as NodeListOf<HTMLDetailsElement>;
     panels[0].open = false;
     panels[0].dispatchEvent(new Event('toggle'));
     expect(localStorage.getItem('okx-dashboard-activity-open')).toBe('false');
@@ -100,7 +100,7 @@ describe('DashboardComponent', () => {
 
     const restored = TestBed.createComponent(DashboardComponent);
     restored.detectChanges();
-    const restoredPanels = restored.nativeElement.querySelectorAll('details.dashboard-panel') as NodeListOf<HTMLDetailsElement>;
+    const restoredPanels = restored.nativeElement.querySelectorAll('details.dashboard-panel:not(.manual-scanner-panel)') as NodeListOf<HTMLDetailsElement>;
     expect(restoredPanels[0].open).toBe(false);
     expect(restoredPanels[1].open).toBe(true);
     restoredPanels[1].open = false;
@@ -123,7 +123,7 @@ describe('DashboardComponent', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent(DashboardComponent);
     fixture.detectChanges();
-    const panels = fixture.nativeElement.querySelectorAll('details.dashboard-panel') as NodeListOf<HTMLDetailsElement>;
+    const panels = fixture.nativeElement.querySelectorAll('details.dashboard-panel:not(.manual-scanner-panel)') as NodeListOf<HTMLDetailsElement>;
     expect(panels[0].open).toBe(true);
     panels[0].open = false;
     expect(() => panels[0].dispatchEvent(new Event('toggle'))).not.toThrow();
@@ -203,6 +203,254 @@ describe('DashboardComponent', () => {
     expect(fixture.nativeElement.textContent).not.toContain('SOL-USDC');
     fixture.destroy();
     http.verify();
+  });
+
+  describe('manual OKX batches', () => {
+    let fixture: ReturnType<typeof TestBed.createComponent<DashboardComponent>>;
+    let http: HttpTestingController;
+    const timestamp = '2026-12-19T12:00:00.000Z';
+    type ManualMarket = 'SPOT' | 'UM_XPERP';
+    const batch = (marketType: ManualMarket, offset: number, scannedInstruments: number, totalInstruments: number, extra: object = {}) => ({
+      scanTimestamp: timestamp, marketType, offset, scannedInstruments, totalInstruments, universeVersion: 'version-1',
+      nextOffset: offset + scannedInstruments < totalInstruments ? offset + scannedInstruments : null,
+      batchComplete: true, signals: [], skippedInstruments: [], errors: [], ...extra,
+    });
+    const signal = (instrument: string, marketType: ManualMarket, priceChangePercent: number) => ({
+      instrument, marketType, direction: priceChangePercent < 0 ? 'DUMP' : 'PUMP', priceChangePercent,
+      volumeRatio: 2, turnover: 1200, turnoverCurrency: marketType === 'SPOT' ? 'USDC' : 'USD', timestamp,
+    });
+    const request = (marketType: ManualMarket, offset: number, limit = 25) => {
+      const pending = http.expectOne('/api/manualOkxScan');
+      expect(pending.request.method).toBe('POST');
+      expect(pending.request.body).toEqual({ marketType, offset, limit });
+      expect(pending.request.timeout).toBe(50_000);
+      return pending;
+    };
+    const fail = () => http.expectOne('/api/manualOkxScan').flush(
+      { errors: [{ message: 'OKX EEA rate limit exceeded' }] }, { status: 502, statusText: 'Bad Gateway' },
+    );
+    const completedScan = () => {
+      fixture.componentInstance.runManualScan();
+      request('SPOT', 0).flush(batch('SPOT', 0, 1, 1, { signals: [signal('OLD', 'SPOT', 1)] }));
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
+      return fixture.componentInstance.manualScanResult;
+    };
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        imports: [DashboardComponent], providers: [provideHttpClient(), provideHttpClientTesting()],
+      }).compileComponents();
+      fixture = TestBed.createComponent(DashboardComponent);
+      http = TestBed.inject(HttpTestingController);
+      fixture.detectChanges();
+      http.expectOne('/api/health').flush({ status: 'ok' });
+      http.expectOne((req) => req.url === '/api/okx/signals').flush({ data: [] });
+      http.expectOne((req) => req.url === '/api/okx/activity').flush({ data: { events: [] } });
+    });
+
+    afterEach(() => {
+      fixture.destroy();
+      http.match((req) => req.url !== '/api/manualOkxScan');
+      http.verify();
+      vi.useRealTimers();
+    });
+
+    it('scans sequential pages only on click, discovers totals, and aggregates and sorts results', () => {
+      http.expectNone('/api/manualOkxScan');
+      const button = fixture.nativeElement.querySelector('.scan-button') as HTMLButtonElement;
+      button.click();
+      fixture.detectChanges();
+      expect(button.disabled).toBe(true);
+      expect(fixture.nativeElement.textContent).toContain('0 / 0 instruments');
+      expect(fixture.nativeElement.textContent).toContain('Discovering total');
+      const first = request('SPOT', 0);
+      fixture.componentInstance.runManualScan();
+      http.expectNone('/api/manualOkxScan');
+      first.flush(batch('SPOT', 0, 25, 26, {
+        signals: [signal('BTC-USDC', 'SPOT', 0.8)], skippedInstruments: [{ instrument: 'SKIP', reason: 'short history' }],
+      }));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('25 / 26 instruments');
+      request('SPOT', 25).flush(batch('SPOT', 25, 1, 26, { errors: [{ scope: 'instrument', instrument: 'ERR', message: 'failed' }] }));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('26 / 26 instruments');
+      expect(fixture.nativeElement.textContent).toContain('Discovering total');
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 25, 26, { signals: [signal('PERP', 'UM_XPERP', -4)] }));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('51 / 52 instruments');
+      expect(fixture.nativeElement.textContent).toContain('98%');
+      expect(fixture.nativeElement.textContent).not.toContain('Discovering total');
+      request('UM_XPERP', 25).flush(batch('UM_XPERP', 25, 1, 26, { signals: [signal('PERP2', 'UM_XPERP', 2)] }));
+      fixture.detectChanges();
+      expect(button.disabled).toBe(false);
+      expect(fixture.componentInstance.manualScanResult?.signals.map((item) => item.instrument)).toEqual(['PERP', 'PERP2', 'BTC-USDC']);
+      expect(fixture.componentInstance.manualScanResult?.skippedInstruments).toEqual([{ instrument: 'SKIP', reason: 'short history' }]);
+      expect(fixture.componentInstance.manualScanResult?.errors).toEqual([{ scope: 'instrument', instrument: 'ERR', message: 'failed' }]);
+      expect(fixture.nativeElement.textContent).toContain('Instruments checked: 52');
+      expect(fixture.nativeElement.textContent).toContain('Signals: 3');
+      expect(fixture.nativeElement.textContent).toContain('Skipped: 1');
+      expect(fixture.nativeElement.textContent).toContain('SKIP: short history');
+      expect(fixture.nativeElement.textContent).toContain('Errors: 1');
+      expect(fixture.nativeElement.textContent).toContain('1,200 USDC');
+      expect(fixture.nativeElement.textContent).toContain(timestamp);
+      http.expectNone('/api/manualOkxScan');
+    });
+
+    it('uses the configured batch size and handles empty markets', () => {
+      fixture.componentInstance.manualScanBatchSize = 3;
+      fixture.componentInstance.runManualScan();
+      request('SPOT', 0, 3).flush(batch('SPOT', 0, 0, 0));
+      request('UM_XPERP', 0, 3).flush(batch('UM_XPERP', 0, 0, 0));
+      fixture.detectChanges();
+      expect(fixture.componentInstance.manualScanResult?.instrumentsChecked).toBe(0);
+      expect(fixture.componentInstance.manualScanTotalDiscovered).toBe(true);
+      expect(fixture.nativeElement.textContent).toContain('No PUMP/DUMP signals detected');
+    });
+
+    it('rejects invalid configured batch sizes without sending a request', () => {
+      for (const size of [0, -1, 1.5, 26, NaN, Infinity]) {
+        fixture.componentInstance.manualScanBatchSize = size;
+        fixture.componentInstance.runManualScan();
+        expect(fixture.componentInstance.manualScanLoading).toBe(false);
+        expect(fixture.componentInstance.manualScanError).toContain('Invalid batch size');
+        http.expectNone('/api/manualOkxScan');
+      }
+    });
+
+    it('retries the same failed batch after bounded delays and succeeds without duplicating results', () => {
+      vi.useFakeTimers();
+      fixture.componentInstance.runManualScan();
+      request('SPOT', 0).flush(batch('SPOT', 0, 1, 2, { signals: [signal('ONE', 'SPOT', 1)] }));
+      fail();
+      vi.advanceTimersByTime(999);
+      http.expectNone('/api/manualOkxScan');
+      vi.advanceTimersByTime(1);
+      request('SPOT', 1).flush(batch('SPOT', 1, 1, 2));
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
+      expect(fixture.componentInstance.manualScanResult?.instrumentsChecked).toBe(2);
+      expect(fixture.componentInstance.manualScanResult?.signals.length).toBe(1);
+    });
+
+    it('exhausts retries and preserves the previous completed scan', () => {
+      const previous = completedScan();
+      vi.useFakeTimers();
+      fixture.componentInstance.runManualScan();
+      fail();
+      vi.advanceTimersByTime(1000);
+      fail();
+      vi.advanceTimersByTime(1999);
+      http.expectNone('/api/manualOkxScan');
+      vi.advanceTimersByTime(1);
+      fail();
+      fixture.detectChanges();
+      expect(fixture.componentInstance.manualScanResult).toBe(previous);
+      expect(fixture.componentInstance.manualScanTimestamp).toBe(timestamp);
+      expect(fixture.componentInstance.manualScanLoading).toBe(false);
+      expect(fixture.nativeElement.textContent).toContain('Manual OKX scan failed: OKX EEA rate limit exceeded');
+      vi.advanceTimersByTime(5000);
+      http.expectNone('/api/manualOkxScan');
+    });
+
+    it('stops without aborting an active batch or allowing a new scan until it settles', () => {
+      const previous = completedScan();
+      fixture.componentInstance.runManualScan();
+      const active = request('SPOT', 0);
+      expect(fixture.componentInstance.manualScanResult).toBe(previous);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('OLD');
+      (fixture.nativeElement.querySelector('.manual-scan-controls button:not(.scan-button)') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(active.cancelled).toBe(false);
+      expect(fixture.componentInstance.manualScanStopping).toBe(true);
+      expect(fixture.nativeElement.textContent).toContain('Stopping after the current batch');
+      expect((fixture.nativeElement.querySelector('.scan-button') as HTMLButtonElement).disabled).toBe(true);
+      fixture.componentInstance.runManualScan();
+      http.expectNone('/api/manualOkxScan');
+      active.flush(batch('SPOT', 0, 1, 2));
+      expect(fixture.componentInstance.manualScanLoading).toBe(false);
+      expect(fixture.componentInstance.manualScanResult).toBe(previous);
+      http.expectNone('/api/manualOkxScan');
+      fixture.componentInstance.runManualScan();
+      request('SPOT', 0).flush(batch('SPOT', 0, 0, 0));
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
+      expect(fixture.componentInstance.manualScanResult).not.toBe(previous);
+    });
+
+    it('stops immediately during backoff and cancels the retry timer', () => {
+      const previous = completedScan();
+      vi.useFakeTimers();
+      fixture.componentInstance.runManualScan();
+      fail();
+      fixture.componentInstance.stopManualScan();
+      expect(fixture.componentInstance.manualScanLoading).toBe(false);
+      fixture.componentInstance.runManualScan();
+      const restarted = request('SPOT', 0);
+      vi.advanceTimersByTime(5000);
+      http.expectNone('/api/manualOkxScan');
+      expect(fixture.componentInstance.manualScanResult).toBe(previous);
+      fixture.componentInstance.stopManualScan();
+      restarted.flush(batch('SPOT', 0, 0, 0));
+    });
+
+    it('does not retry a stopped request that fails', () => {
+      vi.useFakeTimers();
+      fixture.componentInstance.runManualScan();
+      const active = request('SPOT', 0);
+      fixture.componentInstance.stopManualScan();
+      active.flush('failed', { status: 409, statusText: 'Conflict' });
+      expect(fixture.componentInstance.manualScanLoading).toBe(false);
+      vi.advanceTimersByTime(5000);
+      http.expectNone('/api/manualOkxScan');
+    });
+
+    it('rejects malformed, stale, and prematurely completed pagination without replacing previous results', () => {
+      const previous = completedScan();
+      const badBatches = [
+        null, {}, batch('UM_XPERP', 0, 1, 2), batch('SPOT', 1, 1, 2),
+        batch('SPOT', 0, 0, 2, { nextOffset: 0 }), batch('SPOT', 0, 1, 2, { nextOffset: 2 }),
+        batch('SPOT', 0, 1, 2, { nextOffset: null }), batch('SPOT', 0, 2, 2, { batchComplete: false }),
+        batch('SPOT', 0, 1, 2, { signals: null }), batch('SPOT', 0, -1, 2),
+      ];
+      for (const invalid of badBatches) {
+        fixture.componentInstance.runManualScan();
+        request('SPOT', 0).flush(invalid);
+        expect(fixture.componentInstance.manualScanLoading).toBe(false);
+        expect(fixture.componentInstance.manualScanError).toContain('Invalid batch response or pagination');
+        expect(fixture.componentInstance.manualScanResult).toBe(previous);
+        http.expectNone('/api/manualOkxScan');
+      }
+      fixture.componentInstance.runManualScan();
+      request('SPOT', 0).flush(batch('SPOT', 0, 1, 2));
+      request('SPOT', 1).flush(batch('SPOT', 1, 1, 3));
+      expect(fixture.componentInstance.manualScanError).toContain('Invalid batch response or pagination');
+      expect(fixture.componentInstance.manualScanResult).toBe(previous);
+      http.expectNone('/api/manualOkxScan');
+      fixture.componentInstance.runManualScan();
+      request('SPOT', 0).flush(batch('SPOT', 0, 1, 3));
+      request('SPOT', 1).flush(batch('SPOT', 1, 1, 3, { nextOffset: 1 }));
+      expect(fixture.componentInstance.manualScanError).toContain('Invalid batch response or pagination');
+      expect(fixture.componentInstance.manualScanResult).toBe(previous);
+      http.expectNone('/api/manualOkxScan');
+      fixture.componentInstance.runManualScan();
+      request('SPOT', 0).flush(batch('SPOT', 0, 1, 2));
+      request('SPOT', 1).flush(batch('SPOT', 1, 1, 2, { universeVersion: 'changed' }));
+      expect(fixture.componentInstance.manualScanError).toContain('Invalid batch response or pagination');
+      expect(fixture.componentInstance.manualScanResult).toBe(previous);
+    });
+
+    it('cancels the active request and any retry timer on destruction', () => {
+      vi.useFakeTimers();
+      fixture.componentInstance.runManualScan();
+      const active = request('SPOT', 0);
+      fixture.destroy();
+      expect(active.cancelled).toBe(true);
+      fixture = TestBed.createComponent(DashboardComponent);
+      fixture.componentInstance.runManualScan();
+      fail();
+      fixture.destroy();
+      vi.advanceTimersByTime(5000);
+      http.expectNone('/api/manualOkxScan');
+    });
   });
 
   it('cancels scalping requests on market and mode changes and clears stale data', async () => {
