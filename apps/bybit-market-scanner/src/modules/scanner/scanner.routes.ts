@@ -30,6 +30,12 @@ export function registerScannerRoutes(app: FastifyInstance, scannerService: Scan
     return { count: data.length, data };
   });
 
+  app.get('/api/okx/scalping-signals', async (request) => {
+    const query = request.query as { marketType?: string };
+    const data = scannerService.getScalpingSignals(parseOkxMarketType(query.marketType));
+    return { count: data.length, data };
+  });
+
   app.get('/api/okx/activity', async (request) => {
     const query = request.query as { marketType?: string };
     const marketType = parseOkxMarketType(query.marketType);

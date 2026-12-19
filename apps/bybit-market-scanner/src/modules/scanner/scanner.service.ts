@@ -10,6 +10,7 @@ import type { MarketType } from '../market/market-data.types.js';
 import { EntryTimingService } from './domain/entry-timing/entry-timing.service.js';
 import { OkxSignalService, type OkxDetectedSignal, type OkxActivitySnapshot } from '../okx/okx-poc.service.js';
 import type { OkxTrade } from '../okx/okx.types.js';
+import type { ScalpingSignal } from '../scalping/scalping.detector.js';
 
 type LegacyMarketService = {
   getUSDTMarkets?: () => ReturnType<MarketService['getMarketsByQuoteCoin']>;
@@ -85,6 +86,10 @@ export class ScannerService {
 
   getSignals(marketType?: 'SPOT' | 'UM_XPERP'): OkxDetectedSignal[] {
     return this.signalMonitor.getSignals(marketType);
+  }
+
+  getScalpingSignals(marketType: 'SPOT' | 'UM_XPERP'): ScalpingSignal[] {
+    return this.signalMonitor.getScalpingSignals(marketType);
   }
 
   getSignalActivity(marketType: 'SPOT' | 'UM_XPERP'): OkxActivitySnapshot | null {

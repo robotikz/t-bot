@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
-import { EMPTY, Subscription, catchError, interval, startWith, switchMap } from 'rxjs';
+import { BehaviorSubject, EMPTY, Subscription, catchError, combineLatest, interval, map, startWith, switchMap } from 'rxjs';
 import { MarketSelectionService, MarketType } from '../market-selection.service';
 
 interface OkxSignal {
@@ -13,6 +13,24 @@ interface OkxSignal {
   priceChangePercent: number;
   windowSeconds: number;
   marketType?: MarketType;
+}
+
+type SignalMode = 'PUMP_DUMP' | 'SCALPING';
+
+interface ScalpingSignal {
+  instrument: string;
+  marketType: MarketType;
+  direction: 'BUY' | 'LONG' | 'SHORT';
+  score: number;
+  level: 'WATCH' | 'SETUP' | 'CONFIRMED';
+  priceChangePercent: number;
+  relativeVolume: number;
+  delta: number;
+  cvdDirection: 'UP' | 'DOWN' | 'FLAT' | null;
+  spreadPercent: number | null;
+  coveragePercent: number;
+  timestamp: number;
+  turnoverEstimated: boolean;
 }
 
 interface ApiEnvelope<T> {
@@ -109,9 +127,17 @@ interface OkxActivityPayload {
       </details>
 
       <details class="dashboard-panel" #alertsPanel [open]="alertsPanelOpen" (toggle)="savePanelState('alerts', alertsPanel.open)">
-        <summary><h2>OKX PUMP/DUMP Alerts</h2></summary>
+        <summary><h2>OKX {{ signalMode === 'PUMP_DUMP' ? 'PUMP/DUMP Alerts' : 'Scalping Signals' }}</h2></summary>
         <div class="panel-content alerts-panel">
 
+      <label>Mode
+        <select class="mini-btn" aria-label="Signal mode" [value]="signalMode" (change)="setSignalMode($any($event.target).value)">
+          <option value="PUMP_DUMP">PUMP/DUMP</option>
+          <option value="SCALPING">Scalping</option>
+        </select>
+      </label>
+
+      <ng-container *ngIf="signalMode === 'PUMP_DUMP'; else scalpingPanel">
       <p *ngIf="signalsError" class="error">Failed to load OKX signals. Retrying…</p>
 
       <p *ngIf="!signalsError && signals.length === 0 && !activityError && activityCounters.wsStatus === 'CONNECTED' && activityCounters.receivedTrades > 0">No PUMP/DUMP detected — scanner receiving trades</p>
@@ -143,6 +169,35 @@ interface OkxActivityPayload {
           </tbody>
         </table>
       </div>
+      </ng-container>
+
+      <ng-template #scalpingPanel>
+        <p *ngIf="signalsLoading">Loading scalping signals…</p>
+        <p *ngIf="signalsError" class="error">Failed to load OKX scalping signals. Retrying…</p>
+        <p *ngIf="!signalsLoading && !signalsError && scalpingSignals.length === 0">No scalping signals available.</p>
+        <div *ngIf="scalpingSignals.length > 0" class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>Timestamp</th><th>Instrument</th><th>Market</th><th>Direction</th><th>Score</th><th>Level</th>
+              <th>Price Change %</th><th>Relative Volume</th><th>Delta (ratio)</th><th>CVD Direction</th>
+              <th>Spread %</th><th>Coverage %</th><th>Turnover Estimate</th>
+            </tr></thead>
+            <tbody>
+              <tr *ngFor="let signal of scalpingSignals">
+                <td>{{ formatScalpingTimestamp(signal.timestamp) }}</td>
+                <td>{{ signal.instrument || 'NA' }}</td><td>{{ signal.marketType || 'NA' }}</td>
+                <td>{{ signal.direction || 'NA' }}</td><td>{{ formatScalpingNumber(signal.score) }}</td>
+                <td>{{ signal.level || 'NA' }}</td><td>{{ formatScalpingNumber(signal.priceChangePercent) }}</td>
+                <td>{{ formatScalpingNumber(signal.relativeVolume) }}</td><td>{{ formatScalpingNumber(signal.delta) }}</td>
+                <td>{{ signal.cvdDirection || 'NA' }}</td><td>{{ formatScalpingNumber(signal.spreadPercent) }}</td>
+                <td>{{ formatScalpingNumber(signal.coveragePercent) }}</td>
+                <td>{{ signal.turnoverEstimated === true ? 'Estimated' : signal.turnoverEstimated === false ? 'Not estimated' : 'NA' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p *ngIf="hasEstimatedTurnover">Estimated turnover: turnover used for these signals is an estimate, not a directly measured value.</p>
+      </ng-template>
         </div>
       </details>
     </section>
@@ -297,7 +352,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   backendStatus = 'Checking...';
   signals: OkxSignal[] = [];
+  scalpingSignals: ScalpingSignal[] = [];
   signalsError = false;
+  signalsLoading = false;
   activityEvents: OkxActivityEvent[] = [];
   detectionConfig: OkxDetectionConfig | null = null;
   activityCounters: OkxActivityCounters = {
@@ -313,6 +370,14 @@ export class DashboardComponent implements OnInit, OnDestroy {
   alertsPanelOpen = this.readPanelState('alerts');
   private signalsSubscription?: Subscription;
   private activitySubscription?: Subscription;
+  private readonly signalModeSelection = new BehaviorSubject<SignalMode>('PUMP_DUMP');
+
+  get signalMode(): SignalMode { return this.signalModeSelection.value; }
+  get hasEstimatedTurnover(): boolean { return this.scalpingSignals.some((signal) => signal.turnoverEstimated === true); }
+
+  setSignalMode(mode: string): void {
+    if ((mode === 'PUMP_DUMP' || mode === 'SCALPING') && mode !== this.signalMode) this.signalModeSelection.next(mode);
+  }
 
   constructor(private readonly http: HttpClient, private readonly changeDetector: ChangeDetectorRef, private readonly marketSelection: MarketSelectionService) {}
 
@@ -330,28 +395,36 @@ export class DashboardComponent implements OnInit, OnDestroy {
         },
       });
 
-    this.signalsSubscription = this.marketSelection.marketType$
-      .pipe(switchMap((marketType) => {
+    this.signalsSubscription = combineLatest([this.marketSelection.marketType$, this.signalModeSelection])
+      .pipe(switchMap(([marketType, mode]) => {
         this.signals = [];
+        this.scalpingSignals = [];
         this.signalsError = false;
+        this.signalsLoading = mode === 'SCALPING';
         this.changeDetector.markForCheck();
         const params = new HttpParams().set('marketType', marketType);
+        const url = mode === 'SCALPING' ? '/api/okx/scalping-signals' : '/api/okx/signals';
         return interval(2000).pipe(
           startWith(0),
-          switchMap(() => this.http.get<ApiEnvelope<OkxSignal[]>>('/api/okx/signals', { params }).pipe(
+          switchMap(() => this.http.get<ApiEnvelope<OkxSignal[] | ScalpingSignal[]>>(url, { params }).pipe(
+            map((response) => ({ response, mode, marketType })),
             catchError(() => {
               this.signalsError = true;
+              this.signalsLoading = false;
+              if (mode === 'SCALPING') this.scalpingSignals = [];
               this.changeDetector.markForCheck();
               return EMPTY;
             }),
           )),
         );
       }))
-      .subscribe((response) => {
-        const payload = this.unwrapData<OkxSignal[] | ApiEnvelope<OkxSignal[]>>(response);
+      .subscribe(({ response, mode, marketType }) => {
+        const payload = this.unwrapData<(OkxSignal | ScalpingSignal)[] | ApiEnvelope<(OkxSignal | ScalpingSignal)[]>>(response);
         const list = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
-        this.signals = list.filter((signal) => signal.marketType === this.marketSelection.marketType);
+        if (mode === 'SCALPING') this.scalpingSignals = (list as ScalpingSignal[]).filter((signal) => signal.marketType === marketType);
+        else this.signals = (list as OkxSignal[]).filter((signal) => signal.marketType === marketType);
         this.signalsError = false;
+        this.signalsLoading = false;
         this.changeDetector.markForCheck();
       });
 
@@ -436,6 +509,14 @@ export class DashboardComponent implements OnInit, OnDestroy {
       minimumFractionDigits: 0,
       maximumFractionDigits: fractionDigits,
     });
+  }
+
+  formatScalpingNumber(value: number | null | undefined): string {
+    return typeof value === 'number' && Number.isFinite(value) ? this.formatNumber(value, 4) : 'NA';
+  }
+
+  formatScalpingTimestamp(timestamp: number | null | undefined): string {
+    return typeof timestamp === 'number' && Number.isFinite(new Date(timestamp).getTime()) ? this.formatTimestamp(timestamp) : 'NA';
   }
 
   private unwrapData<T>(response: unknown): T | null {

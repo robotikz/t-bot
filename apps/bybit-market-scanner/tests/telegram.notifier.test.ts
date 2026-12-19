@@ -116,4 +116,22 @@ describe('TelegramNotifier', () => {
     expect(body.text).toContain('Price change %');
     expect(body.text).toContain('Window');
   });
+
+  it('sends scalping signal metrics and labels estimated X-Perp turnover', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    const notifier = new TelegramNotifier({ enabled: true, token: 'T_TOKEN', chatId: '123' });
+    await notifier.notifyScalpingSignal({
+      instrument: 'BTC-USD_UM_XPERP-310404', marketType: 'UM_XPERP', direction: 'SHORT',
+      score: 82, level: 'CONFIRMED', priceChangePercent: -0.12, relativeVolume: 2.4,
+      delta: -0.7, cvdDirection: 'DOWN', spreadPercent: 0.05, coveragePercent: 75,
+      timestamp: Date.UTC(2026, 0, 1), turnoverEstimated: true
+    });
+    const [, options] = fetchMock.mock.calls.at(-1)!;
+    const body = JSON.parse(options.body as string);
+    expect(body.text).toContain('OKX SCALPING');
+    expect(body.text).toContain('SHORT');
+    expect(body.text).toContain('CONFIRMED / 82');
+    expect(body.text).toContain('CVD');
+    expect(body.text).toContain('X-Perp 24h turnover is estimated');
+  });
 });

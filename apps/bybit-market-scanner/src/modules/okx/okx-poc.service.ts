@@ -4,6 +4,10 @@ import type { OkxTrade } from './okx.types.js';
 import { VolumeExplosionDetector } from '../volume-explosion/volume-explosion.detector.js';
 import { logger } from '../../shared/utils/logger.js';
 import type { TelegramNotifier } from '../monitoring/telegram.notifier.js';
+import { ScalpingDetector, type ScalpingSignal } from '../scalping/scalping.detector.js';
+import { loadScalpingOptions, loadScalpingTelegramConfig } from '../scalping/scalping.config.js';
+import type { OkxTicker } from './okx-market.types.js';
+import type { ScalpingOptions } from '../scalping/scalping.detector.js';
 
 function readNumberEnv(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -59,6 +63,11 @@ export interface OkxActivitySnapshot {
 
 export class OkxSignalService {
   private readonly client = new OkxClient();
+  private readonly scalping: ScalpingDetector;
+  private readonly scalpingSignals = new Map<string, ScalpingSignal>();
+  private readonly scalpingNotificationState = new Map<string, { timestamp: number; level: number }>();
+  private readonly scalpingTelegram = loadScalpingTelegramConfig();
+  private readonly instrumentMarkets = new Map<string, 'SPOT' | 'UM_XPERP'>();
   private readonly detection = {
     windowSeconds: 5,
     baselineSamples: Math.max(20, Math.floor(readNumberEnv('OKX_POC_BASELINE_SAMPLES', 20))),
@@ -101,9 +110,19 @@ export class OkxSignalService {
   private pumpAlerts = 0;
   private dumpAlerts = 0;
 
-  constructor(private readonly notifier?: TelegramNotifier) {}
+  constructor(private readonly notifier?: TelegramNotifier, scalpingOptions: ScalpingOptions = loadScalpingOptions()) {
+    this.scalping = new ScalpingDetector(scalpingOptions);
+  }
 
   private readonly ws = new OkxPublicWs((channel, data) => {
+    if (channel === 'tickers') {
+      for (const raw of data) {
+        const ticker = raw as OkxTicker;
+        const marketType = this.instrumentMarkets.get(ticker.instId);
+        if (marketType) this.scalping.updateTicker(marketType, ticker);
+      }
+      return;
+    }
     if (channel !== 'trades') return;
     for (const raw of data) this.processTrade(raw as OkxTrade);
   }, (event) => {
@@ -121,6 +140,7 @@ export class OkxSignalService {
 
   processTrade(trade: OkxTrade): OkxDetectedSignal[] {
       const marketType = trade.marketType ?? 'SPOT';
+      for (const signal of this.scalping.addTrade({ ...trade, marketType })) this.recordScalpingSignal(signal);
       this.tradedInstruments.add(trade.instId);
       this.tradedInstrumentsByMarket[marketType].add(trade.instId);
       this.receivedTrades += 1;
@@ -198,6 +218,10 @@ export class OkxSignalService {
 
   async start(): Promise<void> {
     const instruments = await this.client.getWatchedInstruments();
+    this.instrumentMarkets.clear();
+    for (const instrument of instruments) {
+      this.instrumentMarkets.set(instrument.instId, instrument.ruleType === 'xperp' ? 'UM_XPERP' : 'SPOT');
+    }
     this.wsStatus = 'CONNECTING';
     this.pushActivity({
       timestamp: Date.now(),
@@ -224,6 +248,31 @@ export class OkxSignalService {
 
   getSignals(marketType?: 'SPOT' | 'UM_XPERP'): OkxDetectedSignal[] {
     return [...this.signals].reverse().filter((signal) => !marketType || signal.marketType === marketType);
+  }
+
+  getScalpingSignals(marketType: 'SPOT' | 'UM_XPERP'): ScalpingSignal[] {
+    return [...this.scalpingSignals.values()]
+      .filter((signal) => signal.marketType === marketType)
+      .sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  private recordScalpingSignal(signal: ScalpingSignal): void {
+    const key = `${signal.marketType}:${signal.instrument}:${signal.direction}`;
+    this.scalpingSignals.delete(key);
+    this.scalpingSignals.set(key, signal);
+    if (this.scalpingSignals.size > 200) this.scalpingSignals.delete(this.scalpingSignals.keys().next().value!);
+
+    const levels = { NONE: 0, WATCH: 1, SETUP: 2, CONFIRMED: 3 } as const;
+    const level = levels[signal.level];
+    if (!this.notifier || typeof this.notifier.notifyScalpingSignal !== 'function' || level < levels[this.scalpingTelegram.minLevel]) return;
+    const previous = this.scalpingNotificationState.get(key);
+    if (previous && signal.timestamp - previous.timestamp < this.scalpingTelegram.cooldownMs && level <= previous.level) return;
+    this.scalpingNotificationState.delete(key);
+    this.scalpingNotificationState.set(key, { timestamp: signal.timestamp, level });
+    if (this.scalpingNotificationState.size > 2_000) this.scalpingNotificationState.delete(this.scalpingNotificationState.keys().next().value!);
+    void this.notifier.notifyScalpingSignal(signal).catch((error: unknown) => {
+      logger.error('OKX scalping telegram notify failed', { error: error instanceof Error ? error.message : String(error) });
+    });
   }
 
   getActivity(): OkxActivitySnapshot {

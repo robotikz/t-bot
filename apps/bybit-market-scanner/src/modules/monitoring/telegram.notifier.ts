@@ -1,5 +1,6 @@
 import type { SignalizerNotifier, SignalizerEvent } from './notifier.interface.js';
 import { TelegramClient } from './telegram.client.js';
+import type { ScalpingSignal } from '../scalping/scalping.detector.js';
 
 export interface OkxTelegramSignal {
   marketType: 'SPOT' | 'UM_XPERP';
@@ -131,6 +132,27 @@ export class TelegramNotifier implements SignalizerNotifier {
       `<em>${ts}</em>`
     ].join('\n');
 
+    await this.safeSend(text);
+  }
+
+  async notifyScalpingSignal(signal: ScalpingSignal): Promise<void> {
+    if (!this.client) return;
+    const instrument = signal.instrument.replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!);
+    const text = [
+      '<b>OKX SCALPING</b>',
+      `<b>Market</b>: ${signal.marketType}`,
+      `<b>Instrument</b>: ${instrument}`,
+      `<b>Direction</b>: ${signal.direction}`,
+      `<b>Level / score</b>: ${signal.level} / ${signal.score}`,
+      `<b>15s change</b>: ${signal.priceChangePercent.toFixed(3)}%`,
+      `<b>Relative volume</b>: ${signal.relativeVolume.toFixed(2)}×`,
+      `<b>Delta</b>: ${(signal.delta * 100).toFixed(1)}%`,
+      `<b>CVD</b>: ${signal.cvdDirection ?? 'unavailable'}`,
+      `<b>Spread</b>: ${signal.spreadPercent.toFixed(3)}%`,
+      `<b>Coverage</b>: ${signal.coveragePercent}%`,
+      ...(signal.turnoverEstimated ? ['<em>X-Perp 24h turnover is estimated</em>'] : []),
+      `<em>${new Date(signal.timestamp).toISOString()}</em>`
+    ].join('\n');
     await this.safeSend(text);
   }
 }
