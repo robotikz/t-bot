@@ -12,7 +12,12 @@ interface OkxResponse<T> {
 }
 
 export class OkxMarketClient {
+  private static requestQueue: Promise<void> = Promise.resolve();
+  private static nextRequestAt = 0;
+  private static blockedUntil = 0;
+  private static readonly requestSpacingMs = 100;
   private readonly cache = new MemoryCache<unknown>();
+  private readonly inFlight = new Map<string, Promise<unknown>>();
   private readonly baseUrl: string;
 
   constructor(private readonly config: AppConfig) {
@@ -21,38 +26,32 @@ export class OkxMarketClient {
 
   async getInstruments(instType: OkxMarketType): Promise<OkxInstrument[]> {
     const key = `okx:instruments:${instType}`;
-    const cached = this.cache.get(key) as OkxInstrument[] | undefined;
-    if (cached) return cached;
-    const rows = await this.request<OkxInstrument>('/api/v5/public/instruments', { instType });
-    this.cache.set(key, rows, this.config.instrumentsCacheTtlMs);
-    return rows;
+    return this.cachedRequest(key, this.config.instrumentsCacheTtlMs, () =>
+      this.request<OkxInstrument>('/api/v5/public/instruments', { instType })
+    );
   }
 
   async getTickers(instType: OkxMarketType): Promise<OkxTicker[]> {
     const key = `okx:tickers:${instType}`;
-    const cached = this.cache.get(key) as OkxTicker[] | undefined;
-    if (cached) return cached;
-    const rows = await this.request<OkxTicker>('/api/v5/market/tickers', { instType });
-    this.cache.set(key, rows, this.config.tickersCacheTtlMs);
-    return rows;
+    return this.cachedRequest(key, this.config.tickersCacheTtlMs, () =>
+      this.request<OkxTicker>('/api/v5/market/tickers', { instType })
+    );
   }
 
-  async getTicker(symbol: string): Promise<OkxTicker | undefined> {
-    const rows = await this.request<OkxTicker>('/api/v5/market/ticker', { instId: symbol });
+  async getTicker(symbol: string, instType: OkxMarketType): Promise<OkxTicker | undefined> {
+    const rows = await this.getTickers(instType);
     return rows.find((ticker) => ticker.instId === symbol);
   }
 
   async getCandles(symbol: string, bar: string, limit: number): Promise<OkxCandle[]> {
     const key = `okx:candles:${symbol}:${bar}:${limit}`;
-    const cached = this.cache.get(key) as OkxCandle[] | undefined;
-    if (cached) return cached;
-    const rows = await this.request<OkxCandle>('/api/v5/market/candles', {
-      instId: symbol,
-      bar,
-      limit: String(limit)
-    });
-    this.cache.set(key, rows, this.config.candlesCacheTtlMs);
-    return rows;
+    return this.cachedRequest(key, this.config.candlesCacheTtlMs, () =>
+      this.request<OkxCandle>('/api/v5/market/candles', {
+        instId: symbol,
+        bar,
+        limit: String(limit)
+      })
+    );
   }
 
   async getTrades(symbol: string, limit: number): Promise<OkxTradeRow[]> {
@@ -62,12 +61,30 @@ export class OkxMarketClient {
     });
   }
 
+  private async cachedRequest<T>(key: string, ttlMs: number, load: () => Promise<T[]>): Promise<T[]> {
+    const cached = this.cache.get(key) as T[] | undefined;
+    if (cached) return cached;
+
+    const existing = this.inFlight.get(key) as Promise<T[]> | undefined;
+    if (existing) return existing;
+
+    const request = load().then((rows) => {
+      this.cache.set(key, rows, ttlMs);
+      return rows;
+    }).finally(() => {
+      if (this.inFlight.get(key) === request) this.inFlight.delete(key);
+    });
+    this.inFlight.set(key, request);
+    return request;
+  }
+
   private async request<T>(path: string, query: Record<string, string>): Promise<T[]> {
     const url = new URL(path, `${this.baseUrl}/`);
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
 
     let response: Response;
     try {
+      await this.waitForRequestSlot();
       response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
     } catch (error) {
       throw new ExternalServiceError(
@@ -78,6 +95,10 @@ export class OkxMarketClient {
     }
 
     if (response.status === 429) {
+      OkxMarketClient.blockedUntil = Math.max(
+        OkxMarketClient.blockedUntil,
+        Date.now() + this.retryDelayMs(response.headers.get('retry-after'))
+      );
       throw new ExternalServiceError('OKX rate limit exceeded', 'RATE_LIMIT', 429);
     }
     if (!response.ok) {
@@ -89,5 +110,30 @@ export class OkxMarketClient {
       throw new ExternalServiceError(`OKX API error (${body.code}): ${body.msg}`, 'OKX_API_ERROR', 502);
     }
     return body.data;
+  }
+
+  private async waitForRequestSlot(): Promise<void> {
+    const queued = OkxMarketClient.requestQueue.then(async () => {
+      while (true) {
+        const now = Date.now();
+        const availableAt = Math.max(OkxMarketClient.nextRequestAt, OkxMarketClient.blockedUntil);
+        if (availableAt > now) {
+          await new Promise((resolve) => setTimeout(resolve, availableAt - now));
+          continue;
+        }
+        OkxMarketClient.nextRequestAt = now + OkxMarketClient.requestSpacingMs;
+        return;
+      }
+    });
+    OkxMarketClient.requestQueue = queued.then(() => undefined, () => undefined);
+    await queued;
+  }
+
+  private retryDelayMs(retryAfter: string | null): number {
+    if (!retryAfter) return 30_000;
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(120_000, seconds * 1000);
+    const retryAt = Date.parse(retryAfter);
+    return Number.isFinite(retryAt) ? Math.min(120_000, Math.max(0, retryAt - Date.now())) : 30_000;
   }
 }

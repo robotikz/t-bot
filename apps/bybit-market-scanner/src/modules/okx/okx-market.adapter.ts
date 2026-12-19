@@ -48,7 +48,7 @@ export abstract class BaseOkxMarketAdapter implements OkxMarketAdapter {
       (item) => item.instId === normalized && this.isSupported(item)
     );
     if (!instrument) throw new ValidationError('INVALID_SYMBOL', `Unknown OKX ${this.marketType} symbol: ${symbol}`);
-    const ticker = await this.client.getTicker(normalized);
+    const ticker = await this.client.getTicker(normalized, this.instType);
     if (!ticker || ticker.instType !== this.instType || ticker.instId !== normalized) {
       throw new ValidationError('INVALID_SYMBOL', `Missing or cross-market OKX ticker for ${symbol}`);
     }

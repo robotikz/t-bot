@@ -73,4 +73,50 @@ describe('OKX market adapters', () => {
     expect(candles.map(({ timestamp }) => timestamp)).toEqual([1700000000000, 1700003600000]);
     expect(candles[0]).toMatchObject({ volume: 5, turnover: 550, isClosed: true });
   });
+
+  it('coalesces concurrent ticker and candle cache misses', async () => {
+    const fetchMock = mockOkxFetch();
+    const spotAdapter = new OkxSpotAdapter(loadConfig());
+
+    await Promise.all([
+      spotAdapter.getTickers(),
+      spotAdapter.getTicker(spot.instId),
+      spotAdapter.getTicker(spot.instId)
+    ]);
+    await Promise.all([
+      spotAdapter.getCandles(spot.instId, '1h', 100),
+      spotAdapter.getCandles(spot.instId, '1h', 100),
+      spotAdapter.getCandles(spot.instId, '1h', 100)
+    ]);
+
+    const requestedPaths = fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname);
+    expect(requestedPaths.filter((path) => path.endsWith('/market/tickers'))).toHaveLength(1);
+    expect(requestedPaths.filter((path) => path.endsWith('/market/candles'))).toHaveLength(1);
+    expect(requestedPaths.some((path) => path.endsWith('/market/ticker'))).toBe(false);
+  });
+
+  it('honors OKX Retry-After before sending the next REST request', async () => {
+    let requestCount = 0;
+    let applyRateLimit = false;
+    const fetchMock = vi.fn(async () => {
+      requestCount++;
+      if (applyRateLimit && requestCount === 1) {
+        return new Response('', { status: 429, headers: { 'retry-after': '0.4' } });
+      }
+      return new Response(JSON.stringify({ code: '0', msg: '', data: [] }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const adapter = new OkxSpotAdapter(loadConfig());
+    await adapter.getMarkets();
+    requestCount = 0;
+    applyRateLimit = true;
+    fetchMock.mockClear();
+
+    await expect(adapter.getTickers()).rejects.toMatchObject({ code: 'RATE_LIMIT' });
+    const retryStartedAt = Date.now();
+    await adapter.getTickers();
+
+    expect(Date.now() - retryStartedAt).toBeGreaterThanOrEqual(350);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

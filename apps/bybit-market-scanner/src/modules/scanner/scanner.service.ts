@@ -149,9 +149,12 @@ export class ScannerService {
         return Boolean(ticker && ticker.turnover24h >= minTurnover);
       });
 
+    const maxConcurrentCandidates = marketType === 'BYBIT'
+      ? this.config.maxConcurrentCandleRequests
+      : Math.min(this.config.maxConcurrentCandleRequests, 2);
     const results = await mapWithConcurrency(
       symbols,
-      this.config.maxConcurrentCandleRequests,
+      maxConcurrentCandidates,
       async (symbol): Promise<ScannerCandidate | null> => {
         try {
           return await this.analyzeCandidate(symbol, tickerBySymbol, {
@@ -206,7 +209,7 @@ export class ScannerService {
     const [primaryAnalysis, secondaryAnalysis, candles15m] = await Promise.all([
       this.analysisService.analyzeSymbol(symbol, primaryTimeframe, { minTurnover, marketType }),
       this.analysisService.analyzeSymbol(symbol, secondaryTimeframe, { minTurnover, marketType }),
-      this.marketService.getCandles(symbol, '15m', 80, marketType)
+      this.marketService.getCandles(symbol, '15m', this.config.analysisCandleLimit, marketType)
     ]);
 
     const analysisByTimeframe = new Map<Timeframe, typeof primaryAnalysis>([
