@@ -32,6 +32,7 @@ describe('App', () => {
     await fixture.whenStable();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('mat-toolbar span')?.textContent).toContain('Trading Platform');
+    expect(compiled.querySelector('button[routerLink="/dashboard"]')?.textContent?.trim()).toBe('Market Signals');
   });
 
   it('updates the shared market from the global selector', () => {

@@ -110,7 +110,7 @@ interface OkxActivityPayload {
   imports: [CommonModule],
   template: `
     <section class="card">
-      <h1>Trading Platform MVP</h1>
+      <h1>Market Signals</h1>
       <p>Backend status: {{ backendStatus }}</p>
 
       <details class="dashboard-panel manual-scanner-panel">
@@ -118,7 +118,7 @@ interface OkxActivityPayload {
         <div class="panel-content manual-scanner-content">
           <div class="manual-scan-controls">
             <button type="button" class="mini-btn scan-button" [disabled]="manualScanLoading" (click)="runManualScan()">
-              {{ manualScanLoading ? 'SCANNING…' : 'SCAN' }}
+              {{ manualScanLoading ? 'Scanning…' : 'Scan Market' }}
             </button>
             <label>Batch size <input type="number" min="1" max="25" step="1" [value]="manualScanBatchSize" [disabled]="manualScanLoading" (change)="manualScanBatchSize = +$any($event.target).value" /></label>
             <button *ngIf="manualScanLoading" type="button" class="mini-btn" [disabled]="manualScanStopping" (click)="stopManualScan()">{{ manualScanStopping ? 'STOPPING…' : 'STOP' }}</button>
@@ -164,7 +164,7 @@ interface OkxActivityPayload {
               </tbody>
             </table>
           </div>
-          <p *ngIf="manualScanResult && manualScanResult.signals.length === 0 && !manualScanLoading">No PUMP/DUMP signals detected in the completed candles.</p>
+          <p *ngIf="manualScanResult && manualScanResult.signals.length === 0 && !manualScanLoading">No momentum signals detected in the completed candles.</p>
         </div>
       </details>
 
@@ -216,21 +216,21 @@ interface OkxActivityPayload {
       </details>
 
       <details class="dashboard-panel" #alertsPanel [open]="alertsPanelOpen" (toggle)="savePanelState('alerts', alertsPanel.open)">
-        <summary><h2>OKX {{ signalMode === 'PUMP_DUMP' ? 'PUMP/DUMP Alerts' : 'Scalping Signals' }}</h2></summary>
+        <summary><h2>OKX {{ signalMode === 'PUMP_DUMP' ? 'Momentum Signals' : 'Scalping Signals' }}</h2></summary>
         <div class="panel-content alerts-panel">
 
       <label>Mode
         <select class="mini-btn" aria-label="Signal mode" [value]="signalMode" (change)="setSignalMode($any($event.target).value)">
-          <option value="PUMP_DUMP">PUMP/DUMP</option>
-          <option value="SCALPING">Scalping</option>
+          <option value="PUMP_DUMP">Momentum Signals</option>
+          <option value="SCALPING">Scalping Signals</option>
         </select>
       </label>
 
       <ng-container *ngIf="signalMode === 'PUMP_DUMP'; else scalpingPanel">
       <p *ngIf="signalsError" class="error">Failed to load OKX signals. Retrying…</p>
 
-      <p *ngIf="!signalsError && signals.length === 0 && !activityError && activityCounters.wsStatus === 'CONNECTED' && activityCounters.receivedTrades > 0">No PUMP/DUMP detected — scanner receiving trades</p>
-      <p *ngIf="!signalsError && signals.length === 0 && (activityError || activityCounters.wsStatus !== 'CONNECTED' || activityCounters.receivedTrades === 0)">No PUMP/DUMP detected. Scanner connection or trade feed not confirmed.</p>
+      <p *ngIf="!signalsError && signals.length === 0 && !activityError && activityCounters.wsStatus === 'CONNECTED' && activityCounters.receivedTrades > 0">No momentum signals detected — scanner receiving trades</p>
+      <p *ngIf="!signalsError && signals.length === 0 && (activityError || activityCounters.wsStatus !== 'CONNECTED' || activityCounters.receivedTrades === 0)">No momentum signals detected. Scanner connection or trade feed not confirmed.</p>
 
       <div *ngIf="signals.length > 0" class="table-wrap">
         <table>

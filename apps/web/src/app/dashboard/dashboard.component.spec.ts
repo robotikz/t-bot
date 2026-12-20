@@ -37,6 +37,12 @@ describe('DashboardComponent', () => {
     await fixture.whenStable();
 
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(fixture.nativeElement.querySelector('h1')?.textContent?.trim()).toBe('Market Signals');
+    expect((fixture.nativeElement.querySelector('.scan-button') as HTMLButtonElement).textContent?.trim()).toBe('Scan Market');
+    expect(text).toContain('OKX Momentum Signals');
+    const modeOptions = Array.from(fixture.nativeElement.querySelectorAll('select[aria-label="Signal mode"] option') as NodeListOf<HTMLOptionElement>);
+    expect(modeOptions.map((option) => option.textContent?.trim())).toEqual(['Momentum Signals', 'Scalping Signals']);
+    expect(modeOptions.map((option) => option.value)).toEqual(['PUMP_DUMP', 'SCALPING']);
     expect(text).toContain('Backend status: OK');
     expect(text).toContain('CONNECTED');
     expect(text).toContain('42');
@@ -182,6 +188,7 @@ describe('DashboardComponent', () => {
     selector.dispatchEvent(new Event('change'));
     fixture.detectChanges();
     expect(pumpRequest.cancelled).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('OKX Scalping Signals');
     expect(fixture.nativeElement.textContent).toContain('Loading scalping signals');
     http.expectOne((req) => req.url === '/api/okx/scalping-signals' && req.params.get('marketType') === 'SPOT').flush({ data: [
       { instrument: 'BTC-USDC', marketType: 'SPOT', direction: 'BUY', score: 87, level: 'CONFIRMED', priceChangePercent: -0.75, relativeVolume: 2.5, delta: -0.35, cvdDirection: 'DOWN', spreadPercent: 0.02, coveragePercent: 93, timestamp: 1700000000000, turnoverEstimated: true },
@@ -304,7 +311,7 @@ describe('DashboardComponent', () => {
       fixture.detectChanges();
       expect(fixture.componentInstance.manualScanResult?.instrumentsChecked).toBe(0);
       expect(fixture.componentInstance.manualScanTotalDiscovered).toBe(true);
-      expect(fixture.nativeElement.textContent).toContain('No PUMP/DUMP signals detected');
+      expect(fixture.nativeElement.textContent).toContain('No momentum signals detected');
     });
 
     it('rejects invalid configured batch sizes without sending a request', () => {
