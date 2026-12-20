@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { BehaviorSubject, EMPTY, Subscription, catchError, combineLatest, interval, map, startWith, switchMap } from 'rxjs';
 import { MarketSelectionService, MarketType } from '../market-selection.service';
 
@@ -13,6 +13,19 @@ interface OkxSignal {
   priceChangePercent: number;
   windowSeconds: number;
   marketType?: MarketType;
+}
+
+interface DashboardPumpDumpAlert {
+  type: 'PUMP' | 'DUMP';
+  instrument: string;
+  timestamp: number;
+  timestampDisplay: string;
+  turnover: number;
+  volumeRatio: number;
+  priceChangePercent: number;
+  windowSeconds?: number;
+  marketType?: 'SPOT' | 'UM_XPERP';
+  source: 'Live Scanner' | 'Manual Scanner';
 }
 
 type SignalMode = 'PUMP_DUMP' | 'SCALPING';
@@ -78,6 +91,8 @@ interface OkxActivityEvent {
   type: ActivityType;
   instrument?: string;
   message: string;
+  source?: 'Live Scanner' | 'Manual Scanner';
+  marketType?: 'SPOT' | 'UM_XPERP';
 }
 
 interface OkxActivityCounters {
@@ -116,8 +131,25 @@ interface OkxActivityPayload {
       <details class="dashboard-panel manual-scanner-panel">
         <summary><h2>Manual OKX Scanner</h2></summary>
         <div class="panel-content manual-scanner-content">
+          <div class="auto-scan-controls" aria-label="Automatic PUMP and DUMP scanning controls">
+            <label>Repeat after
+              <select class="mini-btn" aria-label="Automatic scan interval" [value]="autoScanIntervalSeconds" (change)="setAutoScanInterval(+$any($event.target).value)">
+                <option [value]="30">30 seconds</option>
+                <option [value]="60">60 seconds</option>
+              </select>
+            </label>
+            <button type="button" class="mini-btn" [disabled]="autoScanRunning || manualScanLoading" (click)="startAutomaticScan()">Start</button>
+            <button *ngIf="autoScanRunning" type="button" class="mini-btn" (click)="stopAutomaticScan()">Stop</button>
+            <span role="status">Status: {{ autoScanStatus }}</span>
+            <span *ngIf="autoScanLastCompletedAt">Last completed: {{ autoScanLastCompletedAt }}</span>
+            <span *ngIf="autoScanRunning && autoScanStatus === 'Waiting'">Next scan in: {{ autoScanCountdownSeconds }}s</span>
+            <span *ngIf="autoScanRunning && autoScanStatus === 'Scanning'">
+              Progress: {{ manualScanScanned }} / {{ manualScanTotal }} instruments · {{ manualScanPercent }}%
+              <ng-container *ngIf="!manualScanTotalDiscovered"> · discovering total</ng-container>
+            </span>
+          </div>
           <div class="manual-scan-controls">
-            <button type="button" class="mini-btn scan-button" [disabled]="manualScanLoading" (click)="runManualScan()">
+            <button type="button" class="mini-btn scan-button" [disabled]="manualScanLoading || autoScanRunning" (click)="runManualScan()">
               {{ manualScanLoading ? 'Scanning…' : 'Scan Market' }}
             </button>
             <label>Batch size <input type="number" min="1" max="25" step="1" [value]="manualScanBatchSize" [disabled]="manualScanLoading" (change)="manualScanBatchSize = +$any($event.target).value" /></label>
@@ -206,9 +238,9 @@ interface OkxActivityPayload {
       <div class="activity-log" #activityLog>
         <div *ngFor="let event of activityEvents" class="activity-row" [ngClass]="eventClass(event.type)">
           <span class="event-ts">{{ formatTimestamp(event.timestamp) }}</span>
-          <span class="event-type">{{ eventIcon(event.type) }} {{ event.type }}</span>
+          <span class="event-type">{{ eventIcon(event.type) }} {{ event.type }}<small *ngIf="event.source">{{ event.source }}</small></span>
           <span class="event-inst">{{ event.instrument ?? '—' }}</span>
-          <span class="event-msg">{{ event.message }}</span>
+          <span class="event-msg"><small *ngIf="event.marketType">{{ event.marketType }} · </small>{{ event.message }}</span>
         </div>
         <div *ngIf="activityEvents.length === 0" class="activity-empty">No activity yet.</div>
       </div>
@@ -229,13 +261,14 @@ interface OkxActivityPayload {
       <ng-container *ngIf="signalMode === 'PUMP_DUMP'; else scalpingPanel">
       <p *ngIf="signalsError" class="error">Failed to load OKX signals. Retrying…</p>
 
-      <p *ngIf="!signalsError && signals.length === 0 && !activityError && activityCounters.wsStatus === 'CONNECTED' && activityCounters.receivedTrades > 0">No momentum signals detected — scanner receiving trades</p>
-      <p *ngIf="!signalsError && signals.length === 0 && (activityError || activityCounters.wsStatus !== 'CONNECTED' || activityCounters.receivedTrades === 0)">No momentum signals detected. Scanner connection or trade feed not confirmed.</p>
+      <p *ngIf="!signalsError && pumpDumpAlerts.length === 0 && !activityError && activityCounters.wsStatus === 'CONNECTED' && activityCounters.receivedTrades > 0">No momentum signals detected — scanner receiving trades</p>
+      <p *ngIf="!signalsError && pumpDumpAlerts.length === 0 && (activityError || activityCounters.wsStatus !== 'CONNECTED' || activityCounters.receivedTrades === 0)">No momentum signals detected. Scanner connection or trade feed not confirmed.</p>
 
-      <div *ngIf="signals.length > 0" class="table-wrap">
+      <div *ngIf="pumpDumpAlerts.length > 0" class="table-wrap">
         <table>
           <thead>
             <tr>
+              <th>Source</th>
               <th>Timestamp</th>
               <th>Instrument</th>
               <th>Type</th>
@@ -246,14 +279,15 @@ interface OkxActivityPayload {
             </tr>
           </thead>
           <tbody>
-            <tr *ngFor="let signal of signals">
-              <td>{{ formatTimestamp(signal.timestamp) }}</td>
+            <tr *ngFor="let signal of pumpDumpAlerts">
+              <td>{{ signal.source }}</td>
+              <td>{{ signal.timestampDisplay }}</td>
               <td>{{ signal.instrument }}</td>
               <td>{{ signal.type }}</td>
               <td>{{ formatNumber(signal.priceChangePercent, 2) }}</td>
               <td>{{ formatNumber(signal.volumeRatio, 2) }}</td>
               <td>{{ formatNumber(signal.turnover, 2) }}</td>
-              <td>{{ signal.windowSeconds }}</td>
+              <td>{{ signal.windowSeconds ?? '—' }}</td>
             </tr>
           </tbody>
         </table>
@@ -335,6 +369,18 @@ interface OkxActivityPayload {
         display: flex;
         align-items: center;
         gap: 0.75rem;
+        flex-wrap: wrap;
+      }
+
+      .auto-scan-controls {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        padding: 0.75rem;
+        border: 1px solid var(--app-border);
+        border-radius: 8px;
+        background: var(--app-surface-muted);
       }
 
       .scan-button {
@@ -475,7 +521,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   scalpingSignals: ScalpingSignal[] = [];
   signalsError = false;
   signalsLoading = false;
-  activityEvents: OkxActivityEvent[] = [];
+  liveActivityEvents: OkxActivityEvent[] = [];
   detectionConfig: OkxDetectionConfig | null = null;
   activityCounters: OkxActivityCounters = {
     wsStatus: 'DISCONNECTED',
@@ -494,6 +540,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
   manualScanTimestamp = '';
   manualScanError = '';
   manualScanResult: ManualOkxScanResult | null = null;
+  autoScanIntervalSeconds: 30 | 60 = 30;
+  autoScanRunning = false;
+  autoScanStatus = 'Stopped';
+  autoScanLastCompletedAt = '';
+  autoScanCountdownSeconds = 0;
   autoScrollPaused = false;
   activityPanelOpen = this.readPanelState('activity');
   alertsPanelOpen = this.readPanelState('alerts');
@@ -501,10 +552,42 @@ export class DashboardComponent implements OnInit, OnDestroy {
   private activitySubscription?: Subscription;
   private manualScanRequest?: Subscription;
   private manualScanRetryTimer?: ReturnType<typeof setTimeout>;
+  private autoScanCountdownTimer?: ReturnType<typeof setTimeout>;
+  private autoScanWaitResolve?: () => void;
+  private manualScanCompletion?: (success: boolean) => void;
+  private autoScanDeadline = 0;
+  private autoScanWaitStartedAt = 0;
+  private autoScanGeneration = 0;
+  private componentDestroyed = false;
   private readonly manualScanMaxRetries = 2;
   private readonly signalModeSelection = new BehaviorSubject<SignalMode>('PUMP_DUMP');
+  private manualScannerSignals: ManualOkxSignal[] = [];
+  private readonly manualSignalIdentities = new Set<string>();
 
   get signalMode(): SignalMode { return this.signalModeSelection.value; }
+  get activityEvents(): OkxActivityEvent[] {
+    return [...this.liveActivityEvents, ...this.manualScannerSignals.map((signal) => this.toManualActivityEvent(signal))];
+  }
+  get pumpDumpAlerts(): DashboardPumpDumpAlert[] {
+    const live = this.signals.map((signal) => ({
+      ...signal,
+      source: 'Live Scanner' as const,
+      timestampDisplay: this.formatTimestamp(signal.timestamp),
+    }));
+    const manual = this.manualScannerSignals.map((signal) => ({
+      type: signal.direction,
+      instrument: signal.instrument,
+      timestamp: Date.parse(signal.timestamp),
+      timestampDisplay: signal.timestamp,
+      turnover: signal.turnover,
+      volumeRatio: signal.volumeRatio,
+      priceChangePercent: signal.priceChangePercent,
+      windowSeconds: undefined as number | undefined,
+      marketType: signal.marketType,
+      source: 'Manual Scanner' as const,
+    }));
+    return [...live, ...manual].sort((a, b) => b.timestamp - a.timestamp);
+  }
   get hasEstimatedTurnover(): boolean { return this.scalpingSignals.some((signal) => signal.turnoverEstimated === true); }
   get manualScanPercent(): number {
     return this.manualScanTotal > 0 ? Math.floor((this.manualScanScanned / this.manualScanTotal) * 100) : 0;
@@ -565,7 +648,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
     this.activitySubscription = this.marketSelection.marketType$
       .pipe(switchMap((marketType) => {
-        this.activityEvents = [];
+        this.liveActivityEvents = [];
         this.activityCounters = { wsStatus: 'DISCONNECTED', receivedTrades: 0, activeInstruments: 0, pumpAlerts: 0, dumpAlerts: 0 };
         this.detectionConfig = null;
         this.activityError = false;
@@ -585,7 +668,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
       .subscribe((response) => {
         const payload = this.unwrapData<OkxActivityPayload | ApiEnvelope<OkxActivityPayload>>(response);
         const data = payload && 'events' in payload ? payload : payload && 'data' in payload ? payload.data : null;
-        this.activityEvents = Array.isArray(data?.events) ? data.events : [];
+        this.liveActivityEvents = Array.isArray(data?.events) ? data.events : [];
         this.activityCounters = data?.counters ?? this.activityCounters;
         this.detectionConfig = data?.detection ?? null;
         this.activityError = false;
@@ -595,6 +678,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.componentDestroyed = true;
+    this.autoScanRunning = false;
+    this.autoScanGeneration++;
+    this.clearAutoScanWait();
+    const completion = this.manualScanCompletion;
+    this.manualScanCompletion = undefined;
+    completion?.(false);
     this.signalsSubscription?.unsubscribe();
     this.activitySubscription?.unsubscribe();
     this.manualScanRequest?.unsubscribe();
@@ -602,10 +692,17 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.manualScanLoading = false;
   }
 
-  runManualScan(): void {
-    if (this.manualScanLoading) return;
+  @HostListener('window:pagehide')
+  onPageHide(): void {
+    this.stopAutomaticScan();
+  }
+
+  runManualScan(onComplete?: (success: boolean) => void): void {
+    if (this.manualScanLoading || (this.autoScanRunning && !onComplete)) return;
+    this.manualScanCompletion = onComplete;
     if (!Number.isSafeInteger(this.manualScanBatchSize) || this.manualScanBatchSize < 1 || this.manualScanBatchSize > 25) {
       this.manualScanError = 'Manual OKX scan failed: Invalid batch size.';
+      this.finishManualScan(false);
       return;
     }
     this.manualScanLoading = true;
@@ -630,10 +727,10 @@ export class DashboardComponent implements OnInit, OnDestroy {
         next: (batch) => { response = batch; },
         complete: () => {
           this.manualScanRequest = undefined;
-          if (this.manualScanStopping) return this.finishManualScan();
+          if (this.manualScanStopping) return this.finishManualScan(false);
           if (!this.validManualBatch(response, marketType, offset, limit, totals[marketType], versions[marketType])) {
             this.manualScanError = 'Manual OKX scan failed: Invalid batch response or pagination.';
-            return this.finishManualScan();
+            return this.finishManualScan(false);
           }
           const batch = response!;
           totals[marketType] = batch.totalInstruments;
@@ -654,11 +751,12 @@ export class DashboardComponent implements OnInit, OnDestroy {
           result.signals.sort((a, b) => Math.abs(b.priceChangePercent) - Math.abs(a.priceChangePercent));
           this.manualScanResult = result;
           this.manualScanTimestamp = result.scanTimestamp;
-          this.finishManualScan();
+          this.integrateManualScannerSignals(result.signals);
+          this.finishManualScan(true);
         },
         error: (error: unknown) => {
           this.manualScanRequest = undefined;
-          if (this.manualScanStopping) return this.finishManualScan();
+          if (this.manualScanStopping) return this.finishManualScan(false);
           if (retries < this.manualScanMaxRetries) {
             this.manualScanRetryTimer = setTimeout(() => {
               this.manualScanRetryTimer = undefined;
@@ -666,7 +764,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
             }, Math.min(1000 * 2 ** retries, 4000));
           } else {
             this.manualScanError = this.manualScanErrorMessage(error);
-            this.finishManualScan();
+            this.finishManualScan(false);
           }
           this.changeDetector.markForCheck();
         },
@@ -681,15 +779,136 @@ export class DashboardComponent implements OnInit, OnDestroy {
     if (this.manualScanRetryTimer !== undefined) {
       clearTimeout(this.manualScanRetryTimer);
       this.manualScanRetryTimer = undefined;
-      this.finishManualScan();
+      this.finishManualScan(false);
     }
     this.changeDetector.markForCheck();
   }
 
-  private finishManualScan(): void {
+  private finishManualScan(success = false): void {
     this.manualScanLoading = false;
     this.manualScanStopping = false;
+    const completion = this.manualScanCompletion;
+    this.manualScanCompletion = undefined;
+    completion?.(success);
     this.changeDetector.markForCheck();
+  }
+
+  setAutoScanInterval(seconds: number): void {
+    if (seconds !== 30 && seconds !== 60) return;
+    this.autoScanIntervalSeconds = seconds;
+    if (this.autoScanRunning && this.autoScanStatus === 'Waiting') {
+      this.autoScanDeadline = this.autoScanWaitStartedAt + seconds * 1000;
+    }
+  }
+
+  startAutomaticScan(): void {
+    if (this.autoScanRunning || this.manualScanLoading || this.componentDestroyed) return;
+    this.autoScanRunning = true;
+    this.autoScanStatus = 'Scanning';
+    this.autoScanCountdownSeconds = 0;
+    const generation = ++this.autoScanGeneration;
+    this.changeDetector.markForCheck();
+    void this.runAutomaticScanLoop(generation);
+  }
+
+  stopAutomaticScan(): void {
+    if (!this.autoScanRunning) return;
+    this.autoScanRunning = false;
+    this.autoScanGeneration++;
+    this.clearAutoScanWait();
+    if (this.manualScanLoading) {
+      this.manualScanStopping = true;
+      this.manualScanRequest?.unsubscribe();
+      this.manualScanRequest = undefined;
+      if (this.manualScanRetryTimer !== undefined) {
+        clearTimeout(this.manualScanRetryTimer);
+        this.manualScanRetryTimer = undefined;
+      }
+      this.finishManualScan(false);
+    }
+    this.autoScanStatus = 'Stopped';
+    this.autoScanCountdownSeconds = 0;
+    this.changeDetector.markForCheck();
+  }
+
+  private async runAutomaticScanLoop(generation: number): Promise<void> {
+    while (this.autoScanRunning && generation === this.autoScanGeneration) {
+      this.autoScanStatus = 'Scanning';
+      this.changeDetector.markForCheck();
+      const succeeded = await new Promise<boolean>((resolve) => {
+        this.runManualScan(resolve);
+        if (!this.manualScanLoading && this.manualScanCompletion !== resolve) resolve(false);
+      });
+      if (!this.autoScanRunning || generation !== this.autoScanGeneration) break;
+      if (succeeded) this.autoScanLastCompletedAt = this.manualScanTimestamp;
+      this.autoScanStatus = 'Waiting';
+      this.autoScanWaitStartedAt = Date.now();
+      this.autoScanDeadline = this.autoScanWaitStartedAt + this.autoScanIntervalSeconds * 1000;
+      this.changeDetector.markForCheck();
+      await this.waitForAutoScanDeadline(generation);
+    }
+    if (!this.componentDestroyed && generation === this.autoScanGeneration && !this.autoScanRunning) {
+      this.autoScanStatus = 'Stopped';
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  private waitForAutoScanDeadline(generation: number): Promise<void> {
+    return new Promise((resolve) => {
+      this.autoScanWaitResolve = resolve;
+      const tick = (): void => {
+        if (!this.autoScanRunning || generation !== this.autoScanGeneration || this.componentDestroyed) {
+          this.clearAutoScanWait();
+          return;
+        }
+        const remainingMs = this.autoScanDeadline - Date.now();
+        this.autoScanCountdownSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+        this.changeDetector.markForCheck();
+        if (remainingMs <= 0) {
+          this.clearAutoScanWait();
+          return;
+        }
+        this.autoScanCountdownTimer = setTimeout(tick, Math.min(1000, remainingMs));
+      };
+      tick();
+    });
+  }
+
+  private clearAutoScanWait(): void {
+    if (this.autoScanCountdownTimer !== undefined) clearTimeout(this.autoScanCountdownTimer);
+    this.autoScanCountdownTimer = undefined;
+    const resolve = this.autoScanWaitResolve;
+    this.autoScanWaitResolve = undefined;
+    resolve?.();
+  }
+
+  private integrateManualScannerSignals(signals: ManualOkxSignal[]): void {
+    for (const signal of signals) {
+      const candleTimestamp = this.normalizeCandleTimestamp(signal.timestamp);
+      const identity = `${signal.instrument.trim().toUpperCase()}|${signal.direction}|${candleTimestamp}`;
+      if (this.manualSignalIdentities.has(identity)) continue;
+      this.manualSignalIdentities.add(identity);
+      this.manualScannerSignals.push({ ...signal, timestamp: candleTimestamp });
+    }
+    this.changeDetector.markForCheck();
+  }
+
+  private normalizeCandleTimestamp(timestamp: string): string {
+    const parsed = Date.parse(timestamp);
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : timestamp.trim();
+  }
+
+  private toManualActivityEvent(signal: ManualOkxSignal): OkxActivityEvent {
+    const sign = signal.priceChangePercent > 0 ? '+' : '';
+    const turnover = this.formatNumber(signal.turnover, 2);
+    return {
+      timestamp: Date.parse(signal.timestamp),
+      type: 'SIGNAL',
+      instrument: signal.instrument,
+      source: 'Manual Scanner',
+      marketType: signal.marketType,
+      message: `${signal.direction} · ${sign}${this.formatNumber(signal.priceChangePercent, 3)}% · volume ${this.formatNumber(signal.volumeRatio, 3)}× · turnover ${turnover} ${signal.turnoverCurrency}`,
+    };
   }
 
   private validManualBatch(batch: ManualOkxScanResponse | undefined, marketType: 'SPOT' | 'UM_XPERP', offset: number, limit: number, previousTotal: number | undefined, previousVersion: string | undefined): boolean {

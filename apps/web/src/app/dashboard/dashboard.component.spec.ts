@@ -39,6 +39,7 @@ describe('DashboardComponent', () => {
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(fixture.nativeElement.querySelector('h1')?.textContent?.trim()).toBe('Market Signals');
     expect((fixture.nativeElement.querySelector('.scan-button') as HTMLButtonElement).textContent?.trim()).toBe('Scan Market');
+    expect(Array.from(fixture.nativeElement.querySelectorAll('select[aria-label="Automatic scan interval"] option') as NodeListOf<HTMLOptionElement>, (option) => option.value)).toEqual(['30', '60']);
     expect(text).toContain('OKX Momentum Signals');
     const modeOptions = Array.from(fixture.nativeElement.querySelectorAll('select[aria-label="Signal mode"] option') as NodeListOf<HTMLOptionElement>);
     expect(modeOptions.map((option) => option.textContent?.trim())).toEqual(['Momentum Signals', 'Scalping Signals']);
@@ -314,6 +315,54 @@ describe('DashboardComponent', () => {
       expect(fixture.nativeElement.textContent).toContain('No momentum signals detected');
     });
 
+    it('merges manual signals into activity and alerts without replacing live signals or duplicating candles', () => {
+      const liveSignal = {
+        type: 'PUMP' as const, instrument: 'LIVE-USDC', timestamp: Date.parse(timestamp), turnover: 500,
+        volumeRatio: 1.8, priceChangePercent: 0.9, windowSeconds: 5, marketType: 'SPOT' as const,
+      };
+      fixture.componentInstance.signals = [liveSignal];
+      fixture.componentInstance.liveActivityEvents = [{ timestamp: Date.parse(timestamp), type: 'SYSTEM', message: 'Live feed remains active' }];
+
+      const manualSignal = (candleTimestamp: string) => ({
+        ...signal('MANUAL-USDC', 'SPOT', -1.25), timestamp: candleTimestamp,
+      });
+      const scan = (signals: ReturnType<typeof manualSignal>[]) => {
+        fixture.componentInstance.runManualScan();
+        request('SPOT', 0).flush(batch('SPOT', 0, 1, 1, { signals }));
+        request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
+        fixture.detectChanges();
+      };
+
+      scan([manualSignal(timestamp), manualSignal(timestamp)]);
+      scan([manualSignal(timestamp)]);
+      const laterCandle = '2026-12-19T12:01:00.000Z';
+      scan([manualSignal(laterCandle)]);
+
+      const component = fixture.componentInstance;
+      expect(component.signals).toEqual([liveSignal]);
+      expect(component.pumpDumpAlerts.map((item) => item.source)).toEqual([
+        'Manual Scanner', 'Live Scanner', 'Manual Scanner',
+      ]);
+      expect(component.activityEvents.some((event) => event.message === 'Live feed remains active')).toBe(true);
+      const manualEvents = component.activityEvents.filter((event) => event.source === 'Manual Scanner');
+      expect(manualEvents).toHaveLength(2);
+      const laterEvent = manualEvents.find((event) => event.timestamp === Date.parse(laterCandle));
+      expect(laterEvent?.instrument).toBe('MANUAL-USDC');
+      expect(laterEvent?.marketType).toBe('SPOT');
+      expect(laterEvent?.message).toContain('DUMP');
+      expect(laterEvent?.message).toContain('-1.25%');
+      expect(laterEvent?.message).toContain('volume 2×');
+
+      const alertRows = fixture.nativeElement.querySelectorAll('.alerts-panel tbody tr') as NodeListOf<HTMLTableRowElement>;
+      expect(Array.from(alertRows, (row) => row.cells[0].textContent?.trim())).toEqual([
+        'Manual Scanner', 'Live Scanner', 'Manual Scanner',
+      ]);
+      expect(fixture.nativeElement.textContent).toContain('Manual Scanner');
+      expect(fixture.nativeElement.textContent).toContain('Live feed remains active');
+      expect(fixture.nativeElement.textContent).toContain('SPOT ·');
+      expect(fixture.nativeElement.textContent).toContain('DUMP · -1.25%');
+    });
+
     it('rejects invalid configured batch sizes without sending a request', () => {
       for (const size of [0, -1, 1.5, 26, NaN, Infinity]) {
         fixture.componentInstance.manualScanBatchSize = size;
@@ -456,6 +505,95 @@ describe('DashboardComponent', () => {
       fail();
       fixture.destroy();
       vi.advanceTimersByTime(5000);
+      http.expectNone('/api/manualOkxScan');
+    });
+  });
+
+  describe('automatic manual OKX scan loop', () => {
+    let fixture: ReturnType<typeof TestBed.createComponent<DashboardComponent>>;
+    let http: HttpTestingController;
+    const timestamp = '2026-12-19T12:00:00.000Z';
+    const batch = (marketType: 'SPOT' | 'UM_XPERP', offset: number, scannedInstruments: number, totalInstruments: number) => ({
+      scanTimestamp: timestamp, marketType, offset, scannedInstruments, totalInstruments, universeVersion: 'auto-version',
+      nextOffset: offset + scannedInstruments < totalInstruments ? offset + scannedInstruments : null,
+      batchComplete: true, signals: [], skippedInstruments: [], errors: [],
+    });
+    const request = (marketType: 'SPOT' | 'UM_XPERP', offset: number) => {
+      const pending = http.expectOne('/api/manualOkxScan');
+      expect(pending.request.body).toEqual({ marketType, offset, limit: 25 });
+      return pending;
+    };
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        imports: [DashboardComponent], providers: [provideHttpClient(), provideHttpClientTesting()],
+      }).compileComponents();
+      fixture = TestBed.createComponent(DashboardComponent);
+      http = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      fixture.destroy();
+      http.match(() => true);
+      http.verify();
+    });
+
+    it('starts immediately, serializes batches, and waits 30 seconds after completing both markets', async () => {
+      vi.useFakeTimers();
+      const component = fixture.componentInstance;
+      component.startAutomaticScan();
+      expect(component.autoScanStatus).toBe('Scanning');
+      request('SPOT', 0).flush(batch('SPOT', 0, 1, 2));
+      request('SPOT', 1).flush(batch('SPOT', 1, 1, 2));
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
+      await Promise.resolve();
+      expect(component.manualScanResult?.instrumentsChecked).toBe(2);
+      expect(component.autoScanLastCompletedAt).toBe(timestamp);
+      expect(component.autoScanStatus).toBe('Waiting');
+      await vi.advanceTimersByTimeAsync(29_999);
+      http.expectNone('/api/manualOkxScan');
+      await vi.advanceTimersByTimeAsync(1);
+      request('SPOT', 0).flush(batch('SPOT', 0, 0, 0));
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
+      await Promise.resolve();
+      expect(component.manualScanResult?.instrumentsChecked).toBe(0);
+      component.stopAutomaticScan();
+      http.expectNone('/api/manualOkxScan');
+    });
+
+    it('uses 60 seconds when selected during a scan and aborts the active request on Stop', async () => {
+      vi.useFakeTimers();
+      const component = fixture.componentInstance;
+      component.startAutomaticScan();
+      component.setAutoScanInterval(60);
+      request('SPOT', 0).flush(batch('SPOT', 0, 0, 0));
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
+      await Promise.resolve();
+      const completed = component.manualScanResult;
+      expect(component.autoScanStatus).toBe('Waiting');
+      await vi.advanceTimersByTimeAsync(59_999);
+      http.expectNone('/api/manualOkxScan');
+      await vi.advanceTimersByTimeAsync(1);
+      const active = request('SPOT', 0);
+      component.stopAutomaticScan();
+      expect(active.cancelled).toBe(true);
+      expect(component.manualScanResult).toBe(completed);
+      expect(component.autoScanStatus).toBe('Stopped');
+      await vi.advanceTimersByTimeAsync(120_000);
+      http.expectNone('/api/manualOkxScan');
+    });
+
+    it('stops during the waiting period without starting another scan', async () => {
+      vi.useFakeTimers();
+      const component = fixture.componentInstance;
+      component.startAutomaticScan();
+      request('SPOT', 0).flush(batch('SPOT', 0, 0, 0));
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
+      await Promise.resolve();
+      component.stopAutomaticScan();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(component.autoScanStatus).toBe('Stopped');
       http.expectNone('/api/manualOkxScan');
     });
   });
