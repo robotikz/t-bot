@@ -89,6 +89,53 @@ describe('DashboardComponent', () => {
     http.verify();
   });
 
+  it('keeps scan progress, activity and scrollable signal tables accessible', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+    http.expectOne('/api/health').flush({ status: 'ok' });
+    http.expectOne((request) => request.url === '/api/okx/signals').flush({ data: [
+      { type: 'PUMP', instrument: 'BTC-USDC', timestamp: 1700000000000, turnover: 1000, volumeRatio: 2, priceChangePercent: 1, windowSeconds: 5, marketType: 'SPOT' },
+    ] });
+    http.expectOne((request) => request.url === '/api/okx/activity').flush({ data: {
+      counters: { wsStatus: 'CONNECTED', receivedTrades: 1, activeInstruments: 1, pumpAlerts: 1, dumpAlerts: 0 },
+      events: [{ timestamp: 1700000000000, type: 'SIGNAL', instrument: 'BTC-USDC', message: 'Momentum detected' }],
+    } });
+    fixture.componentInstance.manualScanLoading = true;
+    fixture.componentInstance.manualScanScanned = 5;
+    fixture.componentInstance.manualScanTotal = 10;
+    fixture.componentInstance.manualScanTotalDiscovered = true;
+    fixture.componentInstance.manualScanResult = {
+      scanTimestamp: '2026-12-19T12:00:00Z',
+      instrumentsDiscovered: { spotUsdc: 10, usdUmXperp: 0 },
+      instrumentsChecked: 5,
+      signals: [{ instrument: 'ETH-USDC', marketType: 'SPOT', direction: 'DUMP', priceChangePercent: -1, volumeRatio: 2, turnover: 1000, turnoverCurrency: 'USDC', timestamp: '2026-12-19T12:00:00Z' }],
+      skippedInstruments: [], errors: [],
+    };
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.manual-scan-controls [role="status"]')?.textContent).toContain('5 / 10 instruments · 50%');
+    expect(root.querySelector('.activity-row')?.textContent).toContain('Momentum detected');
+    const regions = root.querySelectorAll<HTMLElement>('.table-wrap[role="region"]');
+    expect(regions.length).toBe(2);
+    expect(Array.from(regions, (region) => region.getAttribute('aria-label'))).toEqual([
+      'Manual scan signals table, horizontally scrollable',
+      'Momentum signals table, horizontally scrollable',
+    ]);
+    for (const region of regions) {
+      expect(region.tabIndex).toBe(0);
+      expect(region.querySelector('.table-scroll-hint')?.textContent).toContain('Swipe horizontally');
+      expect(region.querySelector('table')).toBeTruthy();
+    }
+    fixture.destroy();
+    http.verify();
+  });
+
   it('restores each panel independently after recreation', async () => {
     await TestBed.configureTestingModule({
       imports: [DashboardComponent],

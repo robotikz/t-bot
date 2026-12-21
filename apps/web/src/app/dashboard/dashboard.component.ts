@@ -177,7 +177,8 @@ interface OkxActivityPayload {
             <summary>Skipped instruments and reasons</summary>
             <p *ngFor="let issue of manualScanResult?.skippedInstruments">{{ issue.instrument }}: {{ issue.reason }}</p>
           </details>
-          <div *ngIf="manualScanResult?.signals?.length" class="table-wrap">
+          <div *ngIf="manualScanResult?.signals?.length" class="table-wrap" role="region" aria-label="Manual scan signals table, horizontally scrollable" tabindex="0">
+            <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
             <table aria-label="Manual OKX scan signals">
               <thead><tr>
                 <th>Instrument</th><th>Market Type</th><th>Direction</th><th>Price Change %</th>
@@ -264,7 +265,8 @@ interface OkxActivityPayload {
       <p *ngIf="!signalsError && pumpDumpAlerts.length === 0 && !activityError && activityCounters.wsStatus === 'CONNECTED' && activityCounters.receivedTrades > 0">No momentum signals detected — scanner receiving trades</p>
       <p *ngIf="!signalsError && pumpDumpAlerts.length === 0 && (activityError || activityCounters.wsStatus !== 'CONNECTED' || activityCounters.receivedTrades === 0)">No momentum signals detected. Scanner connection or trade feed not confirmed.</p>
 
-      <div *ngIf="pumpDumpAlerts.length > 0" class="table-wrap">
+      <div *ngIf="pumpDumpAlerts.length > 0" class="table-wrap" role="region" aria-label="Momentum signals table, horizontally scrollable" tabindex="0">
+        <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
         <table>
           <thead>
             <tr>
@@ -298,7 +300,8 @@ interface OkxActivityPayload {
         <p *ngIf="signalsLoading">Loading scalping signals…</p>
         <p *ngIf="signalsError" class="error">Failed to load OKX scalping signals. Retrying…</p>
         <p *ngIf="!signalsLoading && !signalsError && scalpingSignals.length === 0">No scalping signals available.</p>
-        <div *ngIf="scalpingSignals.length > 0" class="table-wrap">
+        <div *ngIf="scalpingSignals.length > 0" class="table-wrap" role="region" aria-label="Scalping signals table, horizontally scrollable" tabindex="0">
+          <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
           <table>
             <thead><tr>
               <th>Timestamp</th><th>Instrument</th><th>Market</th><th>Direction</th><th>Score</th><th>Level</th>
@@ -431,6 +434,10 @@ interface OkxActivityPayload {
         overflow-x: auto;
       }
 
+      .table-scroll-hint {
+        display: none;
+      }
+
       .counters {
         margin-top: 0.5rem;
         display: flex;
@@ -509,6 +516,86 @@ interface OkxActivityPayload {
         border-bottom: 1px solid var(--app-border);
         text-align: left;
         white-space: nowrap;
+      }
+
+      @media (max-width: 720px) {
+        .card {
+          padding: 1rem;
+          min-width: 0;
+          overflow-wrap: anywhere;
+        }
+
+        h1 { font-size: 1.75rem; }
+        h2 { font-size: 1.2rem; }
+
+        summary {
+          min-height: 44px;
+          align-content: center;
+        }
+
+        .panel-content {
+          min-width: 0;
+          height: auto;
+          overflow: visible;
+          resize: none;
+        }
+
+        .manual-scanner-content > * { min-width: 0; }
+
+        .mini-btn,
+        .manual-scan-controls input {
+          box-sizing: border-box;
+          min-height: 44px;
+          font-size: 1rem;
+        }
+
+        .manual-scan-controls input {
+          width: 5rem;
+          max-width: 100%;
+        }
+
+        .auto-scan-controls label,
+        .manual-scan-controls label,
+        .alerts-panel > label {
+          display: inline-flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 0.5rem;
+        }
+
+        .auto-scan-controls [role='status'],
+        .manual-scan-controls [role='status'] {
+          flex-basis: 100%;
+        }
+
+        .activity-log {
+          flex: none;
+          height: 18rem;
+          max-width: 100%;
+        }
+
+        .activity-row {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+
+        .event-ts,
+        .event-msg { grid-column: 1 / -1; }
+        .event-type small { display: block; }
+
+        .table-wrap {
+          max-width: 100%;
+          overscroll-behavior-x: contain;
+        }
+
+        .table-scroll-hint {
+          display: block;
+          position: sticky;
+          left: 0;
+          width: fit-content;
+          max-width: 100%;
+          color: var(--app-muted);
+          font-size: 0.85rem;
+        }
       }
     `,
   ],
