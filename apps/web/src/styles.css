@@ -53,3 +53,20 @@ body {
   background: var(--app-background);
   color: var(--app-text);
 }
+
+/* Scanner results: vertical scroll with fixed table header */
+app-scanner .table-section {
+  max-height: 75vh;
+  overflow-y: auto;
+}
+
+app-scanner .table-section th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f8fafc;
+}
+
+html[data-theme='dark'] app-scanner .table-section th {
+  background: #0f172a;
+}
