@@ -9,6 +9,8 @@ export type EntryTimingState =
   | 'WAIT_CONFIRMATION'
   | 'NO_ENTRY';
 
+export type ReversalStatus = 'NONE' | 'EARLY_REVERSAL_WATCH' | 'EARLY_REVERSAL_CONFIRMED';
+
 export type TrendDirection = 'UP' | 'DOWN' | 'SIDEWAYS';
 
 export interface MarketInstrument {
@@ -119,6 +121,9 @@ export interface ScannerCandidate {
   entryTiming: EntryTimingState;
   entryScore: number;
   entryReasons: string[];
+  reversalStatus?: ReversalStatus;
+  rebound?: boolean;
+  reboundPercent?: number | null;
   recommendedEntryZone: RecommendedEntryZone;
   recommendedGridRange?: RecommendedGridRange;
   recommendedStopLoss?: number;

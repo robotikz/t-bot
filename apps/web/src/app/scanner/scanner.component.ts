@@ -212,6 +212,9 @@ export class ScannerComponent {
     price: 'Latest market price from the ticker feed.',
     entry:
       'Current entry recommendation from scanner logic: READY, WAIT_PULLBACK, WAIT_BREAKOUT_RETEST, WAIT_CONFIRMATION, or NO_ENTRY.',
+    rebound: 'YES when recent closed candles show price recovering from a local low near 15M or 1H support.',
+    reboundPercent: 'Price recovery from the recent local low, calculated as (current price − local low) / local low.',
+    reversalStatus: 'Informational only: EARLY_REVERSAL_WATCH indicates a support-area rebound; EARLY_REVERSAL_CONFIRMED also has increased recent volume. Neither is an entry signal.',
     score:
       'Overall market suitability score from scanner analysis (primary/secondary timeframe weighted score). Not a profit probability.',
     entryScore:
@@ -828,6 +831,12 @@ export class ScannerComponent {
     if (score >= 70) return 'READY';
     if (score >= 48) return 'WAIT_CONFIRMATION';
     return 'NO_ENTRY';
+  }
+
+  reversalStatusClass(candidate: ScannerCandidate): string {
+    if (candidate.reversalStatus === 'EARLY_REVERSAL_CONFIRMED') return 'reversal-confirmed';
+    if (candidate.reversalStatus === 'EARLY_REVERSAL_WATCH') return 'reversal-watch';
+    return 'reversal-none';
   }
 
   executionStatusClass(status: ExecutionStatus): string {

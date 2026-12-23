@@ -197,6 +197,22 @@ table {
   font-size: 0.86rem;
 }
 
+.reversal-status {
+  font-weight: 700;
+}
+
+.reversal-watch {
+  color: #b45309;
+}
+
+.reversal-confirmed {
+  color: #15803d;
+}
+
+.reversal-none {
+  color: #64748b;
+}
+
 th,
 td {
   padding: 0.5rem 0.52rem;

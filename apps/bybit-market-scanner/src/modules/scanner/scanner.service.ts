@@ -11,6 +11,7 @@ import { EntryTimingService } from './domain/entry-timing/entry-timing.service.j
 import { OkxSignalService, type OkxDetectedSignal, type OkxActivitySnapshot } from '../okx/okx-poc.service.js';
 import type { OkxTrade } from '../okx/okx.types.js';
 import type { ScalpingSignal } from '../scalping/scalping.detector.js';
+import { detectEarlyReversal } from './domain/early-reversal.js';
 
 type LegacyMarketService = {
   getUSDTMarkets?: () => ReturnType<MarketService['getMarketsByQuoteCoin']>;
@@ -237,6 +238,7 @@ export class ScannerService {
       analysis15m,
       candles15m
     });
+    const earlyReversal = detectEarlyReversal(candles15m, market.lastPrice, [analysis15m, analysis1h]);
 
     return {
       symbol,
@@ -247,6 +249,7 @@ export class ScannerService {
       analysis1h,
       reasons: buildPositiveReasons(score, rejectionReasons),
       rejectionReasons,
+      ...earlyReversal,
       ...entryTiming
     } satisfies ScannerCandidate;
   }

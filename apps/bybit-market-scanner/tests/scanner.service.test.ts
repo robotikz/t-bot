@@ -412,4 +412,50 @@ describe('scanner.service', () => {
     expect(result.unresolvedSymbols).toEqual([{ symbol: 'ZKUSDC', reasonCode: 'MISSING_TICKER' }]);
     expect(result.candidates[0]?.symbol).toBe('ASTERUSDC');
   });
+
+  it('adds rebound context without changing existing scanner or entry decisions', async () => {
+    const config = { ...loadConfig(), topCandidates: 5 };
+    const service = new ScannerService(marketService, analysisService, config);
+    vi.mocked(marketService.getMarketsByQuoteCoin).mockResolvedValue([
+      { symbol: 'NEARUSDC', baseCoin: 'NEAR', quoteCoin: 'USDC', status: 'Trading' }
+    ]);
+    vi.mocked(marketService.getTickers).mockResolvedValue([{
+      symbol: 'NEARUSDC', lastPrice: 96.2, change24hPercent: -6, high24h: 102, low24h: 90,
+      volume24h: 1_000, turnover24h: 2_000_000, timestamp: Date.now()
+    }]);
+    vi.mocked(marketService.getCandles).mockResolvedValue([
+      [98, 97, 96, 95.5, 95.7, 95.9, 96, 96.2].map((close, index) => ({
+        timestamp: index, open: close - 0.1, high: close + 0.2,
+        low: [98, 97, 96, 95, 95.2, 95.4, 95.6, 95.8][index] ?? close - 0.2,
+        close, volume: 100, turnover: close * 100, isClosed: true
+      }))
+    ][0] as any);
+    vi.mocked(analysisService.analyzeSymbol).mockImplementation(async (_symbol: string, timeframe: string) =>
+      makeAnalysis({
+        symbol: 'NEARUSDC',
+        timeframe,
+        price: 96.2,
+        trendDirection: 'DOWN',
+        support: 95.5,
+        resistance: 102,
+        distanceToSupportPercent: 0.73,
+        distanceToResistancePercent: 6,
+        positionInRangePercent: 17,
+        gridScore: 80,
+        rejectionReasons: []
+      })
+    );
+
+    const result = await service.scan();
+    const candidate = result.candidates[0];
+
+    expect(candidate).toMatchObject({
+      score: 80,
+      status: 'CANDIDATE',
+      entryScore: 10,
+      entryTiming: 'NO_ENTRY',
+      rebound: true,
+      reversalStatus: 'EARLY_REVERSAL_WATCH'
+    });
+  });
 });

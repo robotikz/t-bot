@@ -13,6 +13,7 @@ export type ScannerMarketType = 'SPOT' | 'UM_XPERP';
 export type CandidateStatus = 'CANDIDATE' | 'WATCH' | 'REJECTED';
 export type TrendDirection = 'UP' | 'DOWN' | 'SIDEWAYS';
 export type EntryTimingState = 'READY' | 'WAIT_PULLBACK' | 'WAIT_BREAKOUT_RETEST' | 'WAIT_CONFIRMATION' | 'NO_ENTRY';
+export type ReversalStatus = 'NONE' | 'EARLY_REVERSAL_WATCH' | 'EARLY_REVERSAL_CONFIRMED';
 
 export interface MarketTicker {
   symbol: string;
@@ -57,6 +58,9 @@ export interface ScannerCandidate {
   score: number;
   entryScore?: number;
   entryTiming?: EntryTimingState;
+  rebound?: boolean;
+  reboundPercent?: number | null;
+  reversalStatus?: ReversalStatus;
   status: CandidateStatus;
   market: MarketTicker;
   analysis15m?: MarketAnalysis;

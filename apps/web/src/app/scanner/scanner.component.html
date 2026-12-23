@@ -117,6 +117,24 @@
                 <app-scanner-header-help label="Entry column" [helpText]="columnHelp['entry']"></app-scanner-header-help>
               </div>
             </th>
+            <th>
+              <div class="th-content">
+                <span>Rebound</span>
+                <app-scanner-header-help label="Rebound column" [helpText]="columnHelp['rebound']"></app-scanner-header-help>
+              </div>
+            </th>
+            <th>
+              <div class="th-content">
+                <span>Rebound %</span>
+                <app-scanner-header-help label="Rebound percent column" [helpText]="columnHelp['reboundPercent']"></app-scanner-header-help>
+              </div>
+            </th>
+            <th>
+              <div class="th-content">
+                <span>Reversal Status</span>
+                <app-scanner-header-help label="Reversal Status column" [helpText]="columnHelp['reversalStatus']"></app-scanner-header-help>
+              </div>
+            </th>
             <th (click)="sortBy('score')" class="sortable">
               <div class="th-content">
                 <span>Market Score @if (sortColumn === 'score') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
@@ -175,6 +193,9 @@
               <td>{{ candidate.symbol }}</td>
               <td>{{ formatMarketPrice(candidate.market.lastPrice) }}</td>
               <td><span class="status" [ngClass]="executionStatusClass(candidateEntryTiming(candidate))">{{ candidateEntryTiming(candidate) }}</span></td>
+              <td>{{ candidate.rebound ? 'YES' : 'NO' }}</td>
+              <td>{{ candidate.reboundPercent == null ? '—' : (candidate.reboundPercent | number: '1.2-2') + '%' }}</td>
+              <td><span class="reversal-status" [ngClass]="reversalStatusClass(candidate)">{{ candidate.reversalStatus ?? 'NONE' }}</span></td>
               <td>{{ candidate.score | number: '1.2-2' }}</td>
               <td>{{ candidateEntryScore(candidate) | number: '1.0-0' }}</td>
               <td>{{ candidate.market.turnover24h | number: '1.0-0' }} <strong *ngIf="candidate.market.turnover24hEstimated" class="estimated">ESTIMATED</strong></td>
