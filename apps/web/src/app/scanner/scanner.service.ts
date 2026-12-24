@@ -101,9 +101,57 @@ export interface ScannerQuery {
   quoteCoin?: string;
 }
 
+export interface SpotGridOpportunity {
+  symbol: string;
+  exchange: 'OKX' | 'BYBIT';
+  quoteCoin: string;
+  price: number;
+  turnover24h: number;
+  range: null | {
+    high: number; low: number; widthPercent: number; positionPercent: number;
+    priceVsRange: string; zone: string; startTime: string; durationMs: number;
+    touchesLow: number; touchesHigh: number; insidePercent: number; driftPercent: number;
+    expansionPercent: number; stability: 'STABLE' | 'DEVELOPING' | 'UNSTABLE';
+    stabilityReasons: string[];
+    category: 'TOO_NARROW' | 'NARROW' | 'PREFERRED' | 'WIDE' | 'VERY_WIDE' | 'EXTREME';
+  };
+  gridProfit: {
+    state: 'ESTIMATED' | 'UNKNOWN' | 'UNFAVORABLE';
+    spacingPercent: number | null; buyPrice: number | null; sellPrice: number | null;
+    buyFeeRate: number | null; sellFeeRate: number | null; netCycleReturnPercent: number | null;
+    minimumOrderWarning: string | null; assumptions: string[];
+  };
+  breakout: { downsideRisk: boolean; upsideConfirmed: boolean; observations: { code: string; timestamp: string }[] };
+  status: 'WAIT_RANGE' | 'WAIT_LOW_ZONE' | 'READY_TO_LAUNCH' | 'DOWNSIDE_RISK' | 'UP_BREAKOUT' | 'RANGE_INVALID';
+  reasons: string[];
+  timestamps: { assessedAt: string; candle15mAt: string | null; candle5mAt: string | null; tickerAt: string | null };
+  warnings: string[];
+}
+
+export interface SpotGridResult {
+  generatedAt: string;
+  count: number;
+  total: number;
+  opportunities: SpotGridOpportunity[];
+  unresolvedSymbols: { symbol: string; reasonCode: string; detail?: string }[];
+  warnings: string[];
+}
+
+export interface SpotGridQuery {
+  minTurnover?: number;
+  limit?: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ScannerService {
   constructor(private readonly http: HttpClient) {}
+
+  getSpotGridOpportunities(query: SpotGridQuery = {}): Observable<SpotGridResult> {
+    let params = new HttpParams().set('exchange', 'OKX').set('quoteCoin', 'USDC').set('timeframe', '15m');
+    if (query.minTurnover != null) params = params.set('minTurnover', String(query.minTurnover));
+    if (query.limit != null) params = params.set('limit', String(query.limit));
+    return this.http.get<SpotGridResult>(`${API_BASE_URL}/spot-grid/opportunities`, { params });
+  }
 
   getQuoteCoins(marketType: ScannerMarketType = 'SPOT'): Observable<string[]> {
     const params = new HttpParams().set('marketType', marketType);

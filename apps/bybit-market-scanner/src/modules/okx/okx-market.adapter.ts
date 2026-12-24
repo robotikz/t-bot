@@ -67,7 +67,7 @@ export abstract class BaseOkxMarketAdapter implements OkxMarketAdapter {
     if (!instrument) {
       throw new ValidationError('INVALID_SYMBOL', `Unknown OKX ${this.marketType} symbol: ${symbol}`);
     }
-    const bar = timeframe === '15m' ? '15m' : timeframe === '4h' ? '4H' : '1H';
+    const bar = timeframe === '5m' ? '5m' : timeframe === '15m' ? '15m' : timeframe === '4h' ? '4H' : '1H';
     const capped = Math.max(100, Math.min(Math.floor(limit), 200));
     const rows = await this.client.getCandles(normalized, bar, capped);
     try {

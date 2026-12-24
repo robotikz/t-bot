@@ -27,7 +27,7 @@ function mockOkxFetch() {
         : [{ instType: 'FUTURES', instId: xperp.instId, last: '110', open24h: '100', high24h: '120', low24h: '90', vol24h: '1000', volCcy24h: '10', bidPx: '109', askPx: '111', ts: '1700000000000' }];
     } else if (url.pathname.endsWith('/market/candles')) {
       data = [
-        ['1700003600000', '110', '120', '100', '115', '1000', '10', '1150', '1'],
+        ['1700003600000', '110', '120', '100', '115', '1000', '10', '1150', '0'],
         ['1700000000000', '100', '115', '90', '110', '500', '5', '550', '1']
       ];
     } else if (url.pathname.endsWith('/market/trades')) {
@@ -72,6 +72,21 @@ describe('OKX market adapters', () => {
 
     expect(candles.map(({ timestamp }) => timestamp)).toEqual([1700000000000, 1700003600000]);
     expect(candles[0]).toMatchObject({ volume: 5, turnover: 550, isClosed: true });
+  });
+
+  it('requests 5m candles and preserves confirmation and market-specific volumes', async () => {
+    const fetchMock = mockOkxFetch();
+    const spotCandles = await new OkxSpotAdapter(loadConfig()).getCandles(spot.instId, '5m', 100);
+    const perpCandles = await new OkxUmXPerpAdapter(loadConfig()).getCandles(xperp.instId, '5m', 100);
+
+    const requests = fetchMock.mock.calls.map(([url]) => new URL(String(url)))
+      .filter((url) => url.pathname.endsWith('/market/candles'));
+    expect(requests.map((url) => [url.searchParams.get('instId'), url.searchParams.get('bar')]))
+      .toEqual([[spot.instId, '5m'], [xperp.instId, '5m']]);
+    expect(spotCandles.map(({ isClosed }) => isClosed)).toEqual([true, false]);
+    expect(perpCandles.map(({ isClosed }) => isClosed)).toEqual([true, false]);
+    expect(spotCandles[0]).toMatchObject({ timestamp: 1700000000000, volume: 500, turnover: 550 });
+    expect(perpCandles[0]).toMatchObject({ timestamp: 1700000000000, volume: 5, turnover: 550 });
   });
 
   it('coalesces concurrent ticker and candle cache misses', async () => {

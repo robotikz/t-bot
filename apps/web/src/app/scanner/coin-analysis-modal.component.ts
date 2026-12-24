@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, ChangeDetectorRef, Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
-import { ScannerCandidate, ScannerMarketType, ScannerService } from './scanner.service';
+import { ScannerCandidate, ScannerMarketType, ScannerService, SpotGridOpportunity } from './scanner.service';
 import type { CandlestickSeries, CandlestickData, CrosshairMode } from 'lightweight-charts';
 import {
   formatPrecisionPrice,
@@ -176,6 +176,8 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   readonly formatMarketPrice = formatMarketPrice;
 
   @Input() candidate: ScannerCandidate | null = null;
+  @Input() opportunity: SpotGridOpportunity | null = null;
+  @Input() assessmentAgeWarning = '';
   @Input() marketType: ScannerMarketType = 'SPOT';
   @Input() usdcExecution: any | null = null;
   @Input() analysisText: string | null = null;
@@ -200,11 +202,18 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   private readonly liveConnectTimers = new Set<ReturnType<typeof setTimeout>>();
   private liveReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private liveFallbackTimer: ReturnType<typeof setInterval> | null = null;
+  private liveWatchdog: ReturnType<typeof setInterval> | null = null;
+  private readonly liveTimeoutMs = 30_000;
+  private liveStartedAt = 0;
+  private liveReceivedAt: Record<'ticker' | '1h' | '15m', number | null> = { ticker: null, '1h': null, '15m': null };
   private liveReconnectDelayMs = 2_000;
   private fallbackRequestId = 0;
   private readonly latestCandleTime: Record<OkxLiveTimeframe, number> = { '1h': 0, '15m': 0 };
   livePrice: number | null = null;
+  liveTickerAt: string | null = null;
   liveDataStatus: 'CONNECTING' | 'LIVE' | 'REST FALLBACK' = 'CONNECTING';
+
+  get selectedSymbol(): string | undefined { return this.opportunity?.symbol ?? this.candidate?.symbol; }
 
   isChartsLoading = false;
   status1h: 'loading' | 'ready' | 'empty' | 'error' = 'loading';
@@ -234,6 +243,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   ngOnChanges(changes: SimpleChanges): void {
     if (
       (changes['candidate'] && !changes['candidate'].firstChange) ||
+      (changes['opportunity'] && !changes['opportunity'].firstChange) ||
       (changes['marketType'] && !changes['marketType'].firstChange)
     ) {
       void this.initOrUpdateCharts();
@@ -260,7 +270,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
     const text = this.analysisText ?? '';
 
     try {
-      const exportCanvas = await buildChartsExportCanvas(this.chart1h, this.chart15m, this.candidate?.symbol);
+      const exportCanvas = await buildChartsExportCanvas(this.chart1h, this.chart15m, this.selectedSymbol);
 
       if (navigator.clipboard && (navigator.clipboard as any).write && typeof ClipboardItem !== 'undefined') {
         const clipboardPayload: Record<string, Blob | Promise<Blob>> = {};
@@ -302,7 +312,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
           const url = exportCanvas.toDataURL('image/png');
           const a = document.createElement('a');
           a.href = url;
-          a.download = `${this.candidate?.symbol ?? 'charts'}.png`;
+          a.download = `${this.selectedSymbol ?? 'charts'}.png`;
           document.body.appendChild(a);
           a.click();
           a.remove();
@@ -352,9 +362,10 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   private async initOrUpdateCharts(): Promise<void> {
     const requestId = ++this.chartRequestId;
     const marketType = this.marketType;
-    const symbol = this.candidate?.symbol;
+    const symbol = this.selectedSymbol;
     this.stopLiveData();
-    this.livePrice = this.candidate?.market.lastPrice ?? null;
+    this.livePrice = this.opportunity ? null : this.candidate?.market.lastPrice ?? null;
+    this.liveTickerAt = null;
     this.latestCandleTime['1h'] = 0;
     this.latestCandleTime['15m'] = 0;
     if (!symbol) {
@@ -379,7 +390,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
     try {
       // dynamic import to avoid bundler interop problems with lightweight-charts ESM/CJS
       const lc: any = await import('lightweight-charts');
-      if (requestId !== this.chartRequestId || this.marketType !== marketType || this.candidate?.symbol !== symbol) return;
+      if (requestId !== this.chartRequestId || this.marketType !== marketType || this.selectedSymbol !== symbol) return;
       console.debug('lightweight-charts module:', lc);
       const createChart = lc.createChart ?? lc.default?.createChart;
       const runtimeCrosshairMode = lc.CrosshairMode ?? lc.default?.CrosshairMode;
@@ -389,7 +400,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
       }
 
       const precisionConfig = getPricePrecisionConfig(
-        this.candidate?.market?.lastPrice,
+        this.opportunity?.price ?? this.candidate?.market?.lastPrice,
         (this.candidate as any)?.tickSize ?? (this.usdcExecution as any)?.tickSize,
       );
 
@@ -466,11 +477,11 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
       this.status1h = st;
       this.status1hMessage = msg;
     }).then(() => {
-      if (requestId !== this.chartRequestId || this.candidate?.symbol !== symbol || this.marketType !== marketType) return;
+      if (requestId !== this.chartRequestId || this.selectedSymbol !== symbol || this.marketType !== marketType) return;
       this.clearPriceLines();
       // draw support/resistance & grid range if present
-      const s = this.candidate?.analysis1h?.support ?? this.usdcExecution?.analysis1h?.support;
-      const r = this.candidate?.analysis1h?.resistance ?? this.usdcExecution?.analysis1h?.resistance;
+      const s = this.opportunity ? this.opportunity.range?.low : this.candidate?.analysis1h?.support ?? this.usdcExecution?.analysis1h?.support;
+      const r = this.opportunity ? this.opportunity.range?.high : this.candidate?.analysis1h?.resistance ?? this.usdcExecution?.analysis1h?.resistance;
       if (s !== undefined && r !== undefined) {
         this.addPriceLine(this.series1h, s, '#ff0000');
         this.addPriceLine(this.series1h, r, '#0070f3');
@@ -498,7 +509,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
     setStatus: (st: 'loading' | 'ready' | 'empty' | 'error', msg: string) => void,
   ): Promise<void> {
     const series = this[seriesKey];
-    const stale = () => requestId !== this.chartRequestId || this.candidate?.symbol !== symbol || this.marketType !== marketType || this[seriesKey] !== series;
+    const stale = () => requestId !== this.chartRequestId || this.selectedSymbol !== symbol || this.marketType !== marketType || this[seriesKey] !== series;
     try {
       const candles = this.validate(await this.fetchCandles(symbol, marketType, timeframe, target));
 
@@ -533,11 +544,20 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
       return;
     }
 
-    this.liveDataStatus = 'CONNECTING';
+    this.liveStartedAt = Date.now();
+    this.liveReceivedAt = { ticker: null, '1h': null, '15m': null };
+    if (!this.liveFallbackTimer) this.liveDataStatus = 'CONNECTING';
     this.cdr.markForCheck();
 
-    this.openLiveDataSocket(sessionId, symbol, marketType, 'ticker');
-    this.openLiveDataSocket(sessionId, symbol, marketType, 'candles');
+    if (!this.openLiveDataSocket(sessionId, symbol, marketType, 'ticker')) return;
+    if (!this.openLiveDataSocket(sessionId, symbol, marketType, 'candles')) return;
+    if (this.liveWatchdog) clearInterval(this.liveWatchdog);
+    this.liveWatchdog = setInterval(() => {
+      const now = Date.now();
+      if (Object.values(this.liveReceivedAt).some((time) => now - (time ?? this.liveStartedAt) >= this.liveTimeoutMs)) {
+        this.failLiveStreams(sessionId, symbol, marketType);
+      }
+    }, 5_000);
   }
 
   private openLiveDataSocket(
@@ -545,17 +565,16 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
     symbol: string,
     marketType: ScannerMarketType,
     stream: 'ticker' | 'candles',
-  ): void {
+  ): boolean {
     const isTicker = stream === 'ticker';
     const existingSocket = isTicker ? this.liveSocket : this.liveCandleSocket;
-    if (existingSocket && existingSocket.readyState < WebSocket.CLOSING) return;
+    if (existingSocket && existingSocket.readyState < WebSocket.CLOSING) return true;
     let socket: WebSocket;
     try {
       socket = new WebSocket(isTicker ? 'wss://wseea.okx.com/ws/v5/public' : 'wss://wseea.okx.com/ws/v5/business');
     } catch {
-      this.startRestFallback(sessionId, symbol, marketType);
-      this.scheduleLiveReconnect(sessionId, symbol, marketType);
-      return;
+      this.failLiveStreams(sessionId, symbol, marketType);
+      return false;
     }
     if (isTicker) this.liveSocket = socket;
     else this.liveCandleSocket = socket;
@@ -572,31 +591,25 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
       this.liveConnectTimers.delete(connectTimer);
       const args = isTicker ? buildOkxLiveTickerSubscriptions(symbol) : buildOkxLiveCandleSubscriptions(symbol);
       socket.send(JSON.stringify({ op: 'subscribe', args }));
-      if (this.liveSocket?.readyState === WebSocket.OPEN && this.liveCandleSocket?.readyState === WebSocket.OPEN) {
-        this.fallbackRequestId++;
-        this.liveReconnectDelayMs = 2_000;
-        this.stopRestFallback();
-        this.liveDataStatus = 'LIVE';
-        this.cdr.markForCheck();
-      }
     };
     socket.onmessage = (event: MessageEvent) => {
-      if (ownsSocket()) this.handleLiveMessage(event.data, symbol);
+      if (!ownsSocket()) return;
+      try {
+        if (JSON.parse(String(event.data))?.event === 'error') {
+          this.failLiveStreams(sessionId, symbol, marketType);
+          return;
+        }
+      } catch { /* Non-JSON frames do not establish data freshness. */ }
+      this.handleLiveMessage(event.data, symbol);
     };
     socket.onerror = () => socket.close();
     socket.onclose = () => {
       clearTimeout(connectTimer);
       this.liveConnectTimers.delete(connectTimer);
       if (!ownsSocket()) return;
-      if (isTicker) this.liveSocket = null;
-      else this.liveCandleSocket = null;
-      const sibling = isTicker ? this.liveCandleSocket : this.liveSocket;
-      this.liveSocket = null;
-      this.liveCandleSocket = null;
-      sibling?.close();
-      this.startRestFallback(sessionId, symbol, marketType);
-      this.scheduleLiveReconnect(sessionId, symbol, marketType);
+      this.failLiveStreams(sessionId, symbol, marketType);
     };
+    return true;
   }
 
   private handleLiveMessage(raw: unknown, symbol: string): void {
@@ -610,6 +623,9 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
         const price = parseOkxLiveTicker(message.data[0]);
         if (price !== null) {
           this.livePrice = price;
+          const timestamp = Number((message.data[0] as { ts?: unknown })?.ts);
+          this.liveTickerAt = Number.isFinite(timestamp) && timestamp > 0 && Number.isFinite(new Date(timestamp).getTime()) ? new Date(timestamp).toISOString() : null;
+          if (this.liveTickerAt && timestamp <= Date.now() && Date.now() - timestamp < this.liveTimeoutMs) this.recordLiveData('ticker', timestamp);
           this.cdr.markForCheck();
         }
         return;
@@ -623,12 +639,38 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
       try {
         series.update(candle as any);
         this.latestCandleTime[timeframe] = candle.time as number;
+        this.recordLiveData(timeframe);
       } catch {
         // A late duplicate/out-of-order candle must not disrupt live charts.
       }
     } catch {
       // Ignore malformed public-stream frames.
     }
+  }
+
+  private recordLiveData(stream: 'ticker' | '1h' | '15m', receivedAt = Date.now()): void {
+    const now = Date.now();
+    this.liveReceivedAt[stream] = receivedAt;
+    if (typeof WebSocket !== 'undefined' && this.liveSocket?.readyState === WebSocket.OPEN && this.liveCandleSocket?.readyState === WebSocket.OPEN &&
+        Object.values(this.liveReceivedAt).every((time) => time !== null && now - time < this.liveTimeoutMs)) {
+      this.fallbackRequestId++;
+      this.liveReconnectDelayMs = 2_000;
+      this.stopRestFallback();
+      this.liveDataStatus = 'LIVE';
+      this.cdr.markForCheck();
+    }
+  }
+
+  private failLiveStreams(sessionId: number, symbol: string, marketType: ScannerMarketType): void {
+    if (sessionId !== this.liveSessionId) return;
+    if (this.liveWatchdog) clearInterval(this.liveWatchdog);
+    this.liveWatchdog = null;
+    const sockets = [this.liveSocket, this.liveCandleSocket];
+    this.liveSocket = null;
+    this.liveCandleSocket = null;
+    for (const socket of sockets) if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+    this.startRestFallback(sessionId, symbol, marketType);
+    this.scheduleLiveReconnect(sessionId, symbol, marketType);
   }
 
   private startRestFallback(sessionId: number, symbol: string, marketType: ScannerMarketType): void {
@@ -646,9 +688,13 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
       const tickerResponse = await fetch(`/api/market/${encodeURIComponent(symbol)}?${tickerQuery}`);
       if (!tickerResponse.ok) throw new Error(`Ticker request failed: HTTP ${tickerResponse.status}`);
       const tickerPayload = await tickerResponse.json();
-      if (sessionId !== this.liveSessionId || requestId !== this.fallbackRequestId || this.candidate?.symbol !== symbol || this.marketType !== marketType) return;
+      if (sessionId !== this.liveSessionId || requestId !== this.fallbackRequestId || this.selectedSymbol !== symbol || this.marketType !== marketType) return;
       const price = Number(tickerPayload?.ticker?.lastPrice);
-      if (Number.isFinite(price) && price > 0) this.livePrice = price;
+      if (Number.isFinite(price) && price > 0) {
+        this.livePrice = price;
+        const timestamp = Number(tickerPayload?.ticker?.timestamp);
+        this.liveTickerAt = Number.isFinite(timestamp) && timestamp > 0 && Number.isFinite(new Date(timestamp).getTime()) ? new Date(timestamp).toISOString() : null;
+      }
 
       await Promise.all(([
         ['1h', this.series1h],
@@ -659,7 +705,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
         if (!response.ok) return;
         const payload = await response.json();
         const candles = this.validate(Array.isArray(payload?.candles) ? payload.candles : []);
-        if (sessionId !== this.liveSessionId || requestId !== this.fallbackRequestId || this.candidate?.symbol !== symbol || this.marketType !== marketType || !series || candles.length === 0) return;
+        if (sessionId !== this.liveSessionId || requestId !== this.fallbackRequestId || this.selectedSymbol !== symbol || this.marketType !== marketType || !series || candles.length === 0) return;
         const latest = candles[candles.length - 1];
         if (Number(latest.time) >= this.latestCandleTime[timeframe]) {
           series.update(latest as any);
@@ -690,6 +736,8 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
   private stopLiveData(): void {
     this.liveSessionId++;
     this.stopRestFallback();
+    if (this.liveWatchdog) clearInterval(this.liveWatchdog);
+    this.liveWatchdog = null;
     if (this.liveReconnectTimer) clearTimeout(this.liveReconnectTimer);
     this.liveReconnectTimer = null;
     for (const timer of this.liveConnectTimers) clearTimeout(timer);
@@ -829,7 +877,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
 
   async copyChartsAsImage(): Promise<void> {
     try {
-      const exportCanvas = await buildChartsExportCanvas(this.chart1h, this.chart15m, this.candidate?.symbol);
+      const exportCanvas = await buildChartsExportCanvas(this.chart1h, this.chart15m, this.selectedSymbol);
       if (!exportCanvas) {
         this.notify.emit({ message: 'Charts not available', type: 'error' });
         return;
@@ -850,7 +898,7 @@ export class CoinAnalysisModalComponent implements OnChanges, AfterViewInit, OnD
       const url = exportCanvas.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${this.candidate?.symbol ?? 'charts'}.png`;
+      a.download = `${this.selectedSymbol ?? 'charts'}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();

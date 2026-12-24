@@ -8,9 +8,20 @@ import {
 
 describe('bybit.mapper', () => {
   it('maps intervals', () => {
+    expect(timeframeToBybitInterval('5m')).toBe('5');
     expect(timeframeToBybitInterval('15m')).toBe('15');
     expect(timeframeToBybitInterval('1h')).toBe('60');
     expect(timeframeToBybitInterval('4h')).toBe('240');
+  });
+
+  it('closes 5m candles exactly at the five-minute boundary', () => {
+    const row: [string, string, string, string, string, string, string] =
+      ['900000', '10', '12', '9', '11', '2', '22'];
+    expect(mapBybitKline(row, '5m', 1_199_999)).toMatchObject({
+      timestamp: 900_000, volume: 2, turnover: 22, isClosed: false
+    });
+    expect(mapBybitKline(row, '5m', 1_200_000).isClosed).toBe(true);
+    expect(mapBybitKline(row, '15m', 1_200_000).isClosed).toBe(false);
   });
 
   it('omits optional bid/ask when not finite', () => {

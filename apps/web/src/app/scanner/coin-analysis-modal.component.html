@@ -1,12 +1,18 @@
 <div class="analysis-modal-backdrop" role="dialog" aria-modal="true">
   <div class="analysis-modal" tabindex="-1">
     <header class="analysis-modal-header">
-      <h2>{{ candidate?.symbol }}</h2>
+      <h2>{{ selectedSymbol }}</h2>
       <div class="analysis-meta">
-        <span>Price: {{ formatMarketPrice(livePrice ?? candidate?.market.lastPrice) }}</span>
+        <span *ngIf="opportunity">Assessment price: {{ formatMarketPrice(opportunity.price) }}</span>
+        <span>{{ opportunity ? 'Last ticker price (live or REST)' : 'Price' }}: {{ formatMarketPrice(livePrice ?? (opportunity ? null : candidate?.market?.lastPrice)) }}</span>
+        <span *ngIf="opportunity">Assessment: {{ opportunity.timestamps.assessedAt }}</span>
+        <span *ngIf="assessmentAgeWarning" role="note">{{ assessmentAgeWarning }}</span>
+        <span *ngIf="opportunity">Assessment ticker: {{ opportunity.timestamps.tickerAt || 'Unknown' }}</span>
+        <span *ngIf="opportunity">Last ticker source timestamp: {{ liveTickerAt || 'Unknown' }}</span>
         <span>Market data: {{ liveDataStatus }}</span>
-        <span>Status: <strong>{{ candidate?.status }}</strong></span>
-        <span>Score: {{ candidate?.score | number: '1.2-2' }}</span>
+        <span>Status: <strong>{{ opportunity?.status ?? candidate?.status }}</strong></span>
+        <span *ngIf="!opportunity">Score: {{ candidate?.score | number: '1.2-2' }}</span>
+        <span *ngIf="opportunity">Range: {{ formatMarketPrice(opportunity.range?.low) }} – {{ formatMarketPrice(opportunity.range?.high) }}</span>
       </div>
       <div class="modal-actions">
         <button type="button" class="copy-button" (click)="requestCopyAnalysis()">Copy for Analysis</button>
@@ -55,6 +61,7 @@
 
       <details
         #recommendedGridDetails
+        *ngIf="!opportunity"
         class="collapsible-section"
         [open]="isRecommendedGridExpanded"
         (toggle)="onRecommendedGridToggle(recommendedGridDetails)"

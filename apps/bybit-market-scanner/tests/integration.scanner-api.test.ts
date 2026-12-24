@@ -130,7 +130,7 @@ describe('scanner api integration', () => {
           const symbol = url.searchParams.get('symbol') ?? 'ASTERUSDC';
           const interval = url.searchParams.get('interval') ?? '60';
           const limit = Number(url.searchParams.get('limit') ?? '100');
-          const intervalMs = interval === '15' ? 15 * 60_000 : 60 * 60_000;
+          const intervalMs = interval === '5' ? 5 * 60_000 : interval === '15' ? 15 * 60_000 : 60 * 60_000;
 
           const list = makeBybitKlines({ start: 0.1234, delta: 0.0001, limit, intervalMs });
 
@@ -202,5 +202,30 @@ describe('scanner api integration', () => {
     expect(klineCalls.some((item) => item.searchParams.get('interval') === '60')).toBe(true);
 
     await app.close();
+  });
+
+  it('uses the 5m Bybit interval through candle, analysis and scanner routes', async () => {
+    const app = createApp({ config: { ...loadConfig(), analysisCandleLimit: 100 } });
+    try {
+      const candleResponse = await app.inject({ method: 'GET', url: '/api/market/asterusdc/candles?timeframe=5m' });
+      expect(candleResponse.statusCode).toBe(200);
+      expect(candleResponse.json()).toMatchObject({ symbol: 'ASTERUSDC', timeframe: '5m', count: 100 });
+
+      const analysisResponse = await app.inject({ method: 'GET', url: '/api/analysis/asterusdc?timeframe=5m' });
+      expect(analysisResponse.statusCode).toBe(200);
+      expect(analysisResponse.json().data.timeframe).toBe('5m');
+
+      const scanResponse = await app.inject({ method: 'GET', url: '/api/scanner?quoteCoin=USDC&timeframe=5m&secondaryTimeframe=5m' });
+      expect(scanResponse.statusCode).toBe(200);
+      expect(scanResponse.json().data.count).toBeGreaterThan(0);
+      const intervals = requestedUrls.map((item) => new URL(item))
+        .filter((url) => url.pathname.endsWith('/v5/market/kline'))
+        .map((url) => url.searchParams.get('interval'));
+      expect(intervals).toContain('5');
+      expect(intervals).toContain('15');
+      expect(intervals).toContain('60');
+    } finally {
+      await app.close();
+    }
   });
 });

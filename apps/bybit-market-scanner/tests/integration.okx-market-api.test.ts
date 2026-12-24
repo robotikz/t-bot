@@ -23,6 +23,11 @@ describe('OKX market API routes', () => {
       let data: unknown[] = [];
       if (url.pathname.endsWith('/public/instruments')) {
         data = url.searchParams.get('instType') === 'SPOT' ? [spot] : [perp];
+      } else if (url.pathname.endsWith('/market/candles')) {
+        data = [
+          ['1700000300000', '100', '110', '90', '105', '1000', '10', '1050', '0'],
+          ['1700000000000', '90', '105', '80', '100', '500', '5', '500', '1']
+        ];
       } else if (url.pathname.endsWith('/market/trades')) {
         data = [{ instId: perp.instId, tradeId: '1', px: '100', sz: '10', side: 'sell', ts: '1700000000000' }];
       }
@@ -46,6 +51,19 @@ describe('OKX market API routes', () => {
     expect(requested.some((url) => url.pathname.endsWith('/public/instruments') && url.searchParams.get('instType') === 'SPOT')).toBe(true);
     expect(requested.some((url) => url.pathname.endsWith('/public/instruments') && url.searchParams.get('instType') === 'FUTURES')).toBe(true);
     expect(requested.find((url) => url.pathname.endsWith('/market/trades'))?.searchParams.get('instId')).toBe(perp.instId);
+
+    for (const [marketType, symbol, volume] of [['SPOT', spot.instId, 500], ['UM_XPERP', perp.instId, 5]] as const) {
+      const response = await app.inject({
+        method: 'GET', url: `/api/market/${symbol}/candles?marketType=${marketType}&timeframe=5m`
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ symbol, timeframe: '5m', count: 2 });
+      expect(response.json().candles).toMatchObject([
+        { volume, turnover: 500, isClosed: true },
+        { isClosed: false }
+      ]);
+      expect(requested.find((url) => url.pathname.endsWith('/market/candles') && url.searchParams.get('instId') === symbol)?.searchParams.get('bar')).toBe('5m');
+    }
 
     const crossTicker = await app.inject({ method: 'GET', url: `/api/market/${spot.instId}?marketType=UM_XPERP` });
     const crossCandle = await app.inject({

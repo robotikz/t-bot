@@ -15,6 +15,7 @@ import { MonitoringService } from './modules/monitoring/monitoring.service.js';
 import type { SignalizerNotifier } from './modules/monitoring/notifier.interface.js';
 import { TelegramNotifier } from './modules/monitoring/telegram.notifier.js';
 import { OkxSignalService } from './modules/okx/okx-poc.service.js';
+import { registerSpotGridRoutes } from './modules/spot-grid/spot-grid.routes.js';
 
 // Monitoring config via env
 const MONITOR_ENABLED = process.env.MONITOR_ENABLED === 'true';
@@ -72,6 +73,7 @@ export function createApp(options: CreateAppOptions = {}): FastifyInstance {
   registerAnalysisRoutes(app, analysisService);
   registerScannerRoutes(app, scannerService);
   registerSignalizerRoutes(app, signalizerService);
+  registerSpotGridRoutes(app, marketService, config);
 
   if (MONITOR_ENABLED) {
     try {

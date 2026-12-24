@@ -41,4 +41,18 @@ describe('CoinAnalysisModalComponent live market data', () => {
     });
     fixture.destroy();
   });
+
+  it('records source ticker timestamps and never accepts a different instrument', async () => {
+    await TestBed.configureTestingModule({ imports: [CoinAnalysisModalComponent], providers: [{ provide: ScannerService, useValue: {} }] }).compileComponents();
+    const fixture = TestBed.createComponent(CoinAnalysisModalComponent);
+    const component = fixture.componentInstance;
+    (component as any).handleLiveMessage(JSON.stringify({ arg: { channel: 'tickers', instId: 'BTC-USDC' }, data: [{ last: '100', ts: '1710000000000' }] }), 'BTC-USDC');
+    expect(component.liveTickerAt).toBe('2024-03-09T16:00:00.000Z');
+    (component as any).handleLiveMessage(JSON.stringify({ arg: { channel: 'tickers', instId: 'ETH-USDC' }, data: [{ last: '200', ts: '1710000001000' }] }), 'BTC-USDC');
+    expect(component.livePrice).toBe(100);
+    expect(component.liveTickerAt).toBe('2024-03-09T16:00:00.000Z');
+    (component as any).handleLiveMessage(JSON.stringify({ arg: { channel: 'tickers', instId: 'BTC-USDC' }, data: [{ last: '101' }] }), 'BTC-USDC');
+    expect(component.liveTickerAt).toBeNull();
+    fixture.destroy();
+  });
 });

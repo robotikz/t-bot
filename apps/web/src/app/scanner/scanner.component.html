@@ -1,426 +1,59 @@
-<section class="scanner-page">
-  <header class="header">
-    <h1>OKX Market Scanner</h1>
-    <p>Primary: 1H</p>
-    <p>Confirmation: 15M</p>
+<section class="spot-page">
+  <header class="spot-header">
+    <div><p class="eyebrow">READ-ONLY MARKET ASSESSMENT</p><h1>Spot grid opportunities</h1><p>OKX · USDC spot · 15 minute range. This page uses OKX USDC spot independently of the global market selector.</p></div>
+    @if (generatedAt) { <p class="snapshot">Response generated <time>{{ generatedAt | date:'yyyy-MM-dd HH:mm:ss.SSS':'UTC' }} UTC</time></p> }
   </header>
-
-  <section class="filters-panel" [class.collapsed]="!isFiltersExpanded">
-    <div class="filters-panel-header">
-      <button type="button" class="filters-toggle" (click)="toggleFilters()">
-        {{ isFiltersExpanded ? 'Hide filters' : 'Show filters' }}
-      </button>
-      <span class="filters-summary">Market: {{ form.controls.marketType.value === 'SPOT' ? 'USDC Spot' : 'USD UM X-Perps' }}</span>
-    </div>
-
-    @if (isFiltersExpanded) {
-      <form id="scanner-filters" class="filters" [formGroup]="form" (ngSubmit)="scan()">
-        <label>
-          <span>Market type</span>
-          <select formControlName="marketType" (change)="selectMarketType($any($event.target).value)">
-            <option value="SPOT">USDC Spot</option>
-            <option value="UM_XPERP">USD UM X-Perps</option>
-          </select>
-        </label>
-
-        <label>
-          <span>Primary</span>
-          <select formControlName="timeframe">
-            <option value="1h">1H</option>
-            <option value="15m">15M</option>
-          </select>
-        </label>
-
-        <label>
-          <span>Confirmation</span>
-          <select formControlName="secondaryTimeframe">
-            <option value="15m">15M</option>
-            <option value="1h">1H</option>
-          </select>
-        </label>
-
-        <label>
-          <span>Limit</span>
-          <input type="number" min="1" max="500" formControlName="limit" />
-        </label>
-
-        <label>
-          <span>Min {{ form.controls.marketType.value === 'UM_XPERP' ? 'estimated ' : '' }}turnover</span>
-          <input type="number" min="0" formControlName="minTurnover" />
-        </label>
-
-      </form>
-    }
-
-    <button type="button" class="scan-button scan-button-outside" (click)="scan()" [disabled]="isLoading || form.invalid">
-      {{ state === 'error' ? 'Retry / Scan' : 'Scan Market' }}
-    </button>
-  </section>
-
-  @if (state === 'loading') {
-    <p class="loading">Scanning OKX market...</p>
-  }
-
-  @if (state === 'error') {
-    <p class="error">{{ errorMessage }}</p>
-  }
-
-  @if (state === 'empty') {
-    <p class="empty">No suitable candidates found.</p>
-  }
-
-  @if (candidates.length > 0) {
-    <section class="table-section">
-      <div class="table-toolbar">
-        <h2>Scanner Results</h2>
-        <button
-          type="button"
-          class="info-button"
-          aria-label="Open market scanner guide"
-          [attr.aria-expanded]="isScannerInfoOpen"
-          (click)="toggleScannerInfo($event)"
-        >
-          ⓘ Info
-        </button>
-      </div>
-
-      <table>
-        <thead>
-          <tr>
-            <th>
-              <div class="th-content">
-                <span>#</span>
-                <app-scanner-header-help label="# column" [helpText]="columnHelp['index']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('status')" class="sortable">
-              <div class="th-content">
-                <span>Status @if (sortColumn === 'status') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="Status column" [helpText]="columnHelp['status']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('symbol')" class="sortable">
-              <div class="th-content">
-                <span>Symbol @if (sortColumn === 'symbol') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="Symbol column" [helpText]="columnHelp['symbol']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('price')" class="sortable">
-              <div class="th-content">
-                <span>Price @if (sortColumn === 'price') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="Price column" [helpText]="columnHelp['price']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('entry')" class="sortable">
-              <div class="th-content">
-                <span>Entry @if (sortColumn === 'entry') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="Entry column" [helpText]="columnHelp['entry']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th>
-              <div class="th-content">
-                <span>Rebound</span>
-                <app-scanner-header-help label="Rebound column" [helpText]="columnHelp['rebound']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th>
-              <div class="th-content">
-                <span>Rebound %</span>
-                <app-scanner-header-help label="Rebound percent column" [helpText]="columnHelp['reboundPercent']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th>
-              <div class="th-content">
-                <span>Reversal Status</span>
-                <app-scanner-header-help label="Reversal Status column" [helpText]="columnHelp['reversalStatus']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('score')" class="sortable">
-              <div class="th-content">
-                <span>Market Score @if (sortColumn === 'score') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="Market Score column" [helpText]="columnHelp['score']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('entryScore')" class="sortable">
-              <div class="th-content">
-                <span>Entry Score @if (sortColumn === 'entryScore') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="Entry Score column" [helpText]="columnHelp['entryScore']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('turnover24h')" class="sortable">
-              <div class="th-content">
-                <span>24h Turnover @if (form.controls.marketType.value === 'UM_XPERP') {<strong class="estimated">ESTIMATED</strong>} @if (sortColumn === 'turnover24h') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="24h Turnover column" [helpText]="form.controls.marketType.value === 'UM_XPERP' ? 'Estimated quote-currency turnover based on underlying volume and last price; not exact exchange-reported turnover.' : columnHelp['turnover24h']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('change24hPercent')" class="sortable">
-              <div class="th-content">
-                <span>24h % @if (sortColumn === 'change24hPercent') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="24h percent column" [helpText]="columnHelp['change24hPercent']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th>
-              <div class="th-content">
-                <span>1H Trend</span>
-                <app-scanner-header-help label="1H Trend column" [helpText]="columnHelp['trend1h']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th>
-              <div class="th-content">
-                <span>15M Trend</span>
-                <app-scanner-header-help label="15M Trend column" [helpText]="columnHelp['trend15m']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('position')" class="sortable">
-              <div class="th-content">
-                <span>Position @if (sortColumn === 'position') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="Position column" [helpText]="columnHelp['position']"></app-scanner-header-help>
-              </div>
-            </th>
-            <th (click)="sortBy('range1h')" class="sortable">
-              <div class="th-content">
-                <span>1H Range @if (sortColumn === 'range1h') {<span class="sort-indicator">{{ sortDirection === 'asc' ? '▲' : sortDirection === 'desc' ? '▼' : '' }}</span>}</span>
-                <app-scanner-header-help label="1H Range column" [helpText]="columnHelp['range1h']"></app-scanner-header-help>
-              </div>
-            </th>
-          </tr>
-        </thead>
+  <form class="spot-controls" [formGroup]="form" (ngSubmit)="scan()">
+    <label>Minimum 24h turnover <input type="number" min="0" formControlName="minTurnover"></label>
+    <label>Limit <input type="number" min="1" max="500" step="1" formControlName="limit"></label>
+    <button class="primary" type="submit" [disabled]="form.invalid || state === 'loading'">{{ state === 'loading' ? 'Scanning…' : 'Refresh assessment' }}</button>
+    @if (form.invalid) { <span role="alert">Enter a non-negative turnover and a whole-number limit from 1 to 500.</span> }
+  </form>
+  <nav class="spot-filters" aria-label="Opportunity filters">
+    @for (option of filters; track option) { <button type="button" [class.active]="filter === option" [attr.aria-pressed]="filter === option" (click)="filter = option">{{ option === 'WIDE' ? 'WIDE > 8%' : option }}</button> }
+  </nav>
+  @if (unresolvedText) { <details class="spot-message warning"><summary>Some symbols could not be resolved</summary><pre>{{ unresolvedText }}</pre></details> }
+  @if (warnings.length) { <div class="spot-message warning" role="note"><strong>Scan warnings</strong><ul>@for (warning of warnings; track $index) { <li>{{ warning }}</li> }</ul></div> }
+  @if (state === 'loading') { <p class="spot-message" role="status">Loading spot grid assessments…</p> }
+  @if (state === 'error') { <p class="spot-message warning" role="alert">Unable to load spot grid assessments. Try refreshing.</p> }
+  @if (state === 'empty') { <p class="spot-message">No opportunities returned for these scan settings. {{ total }} assessed before the server limit.</p> }
+  @if (state === 'success') {
+    <p class="result-count">{{ visible.length }} shown of {{ opportunities.length }} returned · {{ total }} assessed before the server limit. Filters apply only to returned, server-limited results. Assessment prices are snapshots, not live prices.</p>
+    @if (!visible.length) { <p class="spot-message">No opportunities match this filter.</p> }
+    @else {
+      <div class="spot-table-wrap"><table class="spot-table">
+        <thead><tr>
+          <th>Symbol</th><th>Price</th><th>24h turnover</th><th><button type="button" (click)="sortBy('status')">Status ↕</button></th>
+          <th>Range low / high</th><th><button type="button" (click)="sortBy('width')">Width ↕</button></th><th>Category</th><th>Position / zone</th>
+          <th><button type="button" (click)="sortBy('stability')">Stability ↕</button></th><th><button type="button" (click)="sortBy('duration')">Duration ↕</button></th>
+          <th><button type="button" (click)="sortBy('profit')">Net cycle ↕</button></th><th>Assessed at (UTC)</th><th>Actions</th>
+        </tr></thead>
         <tbody>
-          @for (candidate of candidates; track candidate.symbol; let index = $index) {
-            <tr (click)="onRowClick(candidate, $event)" [class.selected]="isSelected(candidate)" [class.active]="selectedCandidate?.symbol === candidate.symbol">
-              <td>{{ index + 1 }}</td>
-              <td><span class="status" [ngClass]="statusClass(candidate.status)">{{ candidate.status }}</span></td>
-              <td>{{ candidate.symbol }}</td>
-              <td>{{ formatMarketPrice(candidate.market.lastPrice) }}</td>
-              <td><span class="status" [ngClass]="executionStatusClass(candidateEntryTiming(candidate))">{{ candidateEntryTiming(candidate) }}</span></td>
-              <td>{{ candidate.rebound ? 'YES' : 'NO' }}</td>
-              <td>{{ candidate.reboundPercent == null ? '—' : (candidate.reboundPercent | number: '1.2-2') + '%' }}</td>
-              <td><span class="reversal-status" [ngClass]="reversalStatusClass(candidate)">{{ candidate.reversalStatus ?? 'NONE' }}</span></td>
-              <td>{{ candidate.score | number: '1.2-2' }}</td>
-              <td>{{ candidateEntryScore(candidate) | number: '1.0-0' }}</td>
-              <td>{{ candidate.market.turnover24h | number: '1.0-0' }} <strong *ngIf="candidate.market.turnover24hEstimated" class="estimated">ESTIMATED</strong></td>
-              <td [class.positive]="candidate.market.change24hPercent >= 0" [class.negative]="candidate.market.change24hPercent < 0">{{ candidate.market.change24hPercent >= 0 ? '+' : '' }}{{ candidate.market.change24hPercent | number: '1.1-2' }}%</td>
-              <td>{{ candidate.analysis1h?.trendDirection ?? 'N/A' }}</td>
-              <td>{{ candidate.analysis15m?.trendDirection ?? 'N/A' }}</td>
-              <td>{{ candidate.analysis1h?.positionInRangePercent | number: '1.0-0' }}%</td>
-              <td>{{ candidate.analysis1h?.rangePercent | number: '1.1-2' }}%</td>
+          @for (item of visible; track item.exchange + ':' + item.symbol) {
+            <tr>
+              <td><strong>{{ item.symbol }}</strong><small>{{ item.exchange }} · {{ item.quoteCoin }}</small></td>
+              <td>{{ formatPrice(item.price) }}</td><td>{{ item.turnover24h | number:'1.0-0' }}</td><td><span class="status-pill">{{ item.status }}</span></td>
+              <td>{{ formatPrice(item.range?.low) }} / {{ formatPrice(item.range?.high) }}</td>
+              <td>{{ item.range ? (item.range.widthPercent | number:'1.2-2') + '%' : '—' }}</td><td>{{ item.range?.category ?? '—' }}</td>
+              <td>{{ item.range ? (item.range.positionPercent | number:'1.1-1') + '% · ' + item.range.zone : '—' }}</td>
+              <td>{{ item.range?.stability ?? '—' }}</td><td>{{ item.range ? (item.range.durationMs / 3600000 | number:'1.1-1') + ' h' : '—' }}</td>
+              <td>{{ item.gridProfit.netCycleReturnPercent != null ? (item.gridProfit.netCycleReturnPercent | number:'1.3-3') + '%' : '—' }}<small>{{ item.gridProfit.state }}</small></td>
+              <td>{{ item.timestamps.assessedAt | date:'yyyy-MM-dd HH:mm:ss.SSS':'UTC' }}@if (assessmentAgeWarning(item); as warning) { <small class="warning">{{ warning }}</small> }</td>
+              <td class="actions"><button type="button" (click)="toggleDetails(item)" [attr.aria-expanded]="isExpanded(item)">Details</button><button type="button" (click)="selected = item" [disabled]="!canChart(item)" [title]="canChart(item) ? 'Open charts' : 'Exact OKX spot instrument ID required'">Charts</button></td>
             </tr>
+            @if (isExpanded(item)) {
+              <tr><td colspan="13"><div class="spot-details">
+                <div><h3>Assessment</h3><p>Reasons: {{ item.reasons.join(', ') || 'None' }}</p><p>Warnings: {{ item.warnings.join(', ') || 'None' }}</p><p>15m candle: {{ item.timestamps.candle15mAt || 'Unknown' }} · 5m candle: {{ item.timestamps.candle5mAt || 'Unknown' }}</p><p>Assessment ticker: {{ item.timestamps.tickerAt || 'Unknown' }}</p></div>
+                <div><h3>Range</h3>@if (item.range; as range) { <p>{{ range.priceVsRange }} · {{ range.zone }} · started {{ range.startTime }}</p><p>Touches low / high: {{ range.touchesLow }} / {{ range.touchesHigh }} · Inside: {{ range.insidePercent | number:'1.1-1' }}%</p><p>Drift: {{ range.driftPercent | number:'1.1-1' }}% · Expansion: {{ range.expansionPercent | number:'1.1-1' }}%</p><p>Stability reasons: {{ range.stabilityReasons.join(', ') || 'None' }}</p> } @else { <p>No range detected.</p> }</div>
+                <div><h3>Grid profit · {{ item.gridProfit.state }}</h3><p>Spacing: {{ item.gridProfit.spacingPercent == null ? 'Unknown' : item.gridProfit.spacingPercent + '%' }} · Buy: {{ formatPrice(item.gridProfit.buyPrice) }} · Sell: {{ formatPrice(item.gridProfit.sellPrice) }}</p><p>Buy fee rate: {{ item.gridProfit.buyFeeRate ?? 'Unknown' }} · Sell fee rate: {{ item.gridProfit.sellFeeRate ?? 'Unknown' }}</p><p>Assumptions: {{ item.gridProfit.assumptions.join('; ') || 'None provided' }}</p><p>Minimum order: {{ item.gridProfit.minimumOrderWarning || 'Not checked / unknown' }}</p></div>
+                <div><h3>Breakout observations</h3><p>Downside risk: {{ item.breakout.downsideRisk ? 'Yes' : 'No' }} · Upside confirmed: {{ item.breakout.upsideConfirmed ? 'Yes' : 'No' }}</p>@for (observation of item.breakout.observations; track $index) { <p>{{ observation.code }} · {{ observation.timestamp }}</p> } @empty { <p>None</p> }</div>
+              </div></td></tr>
+            }
           }
         </tbody>
-      </table>
-    </section>
-    @if (isScannerInfoOpen) {
-      <app-scanner-info-dialog (close)="closeScannerInfo()"></app-scanner-info-dialog>
+      </table></div>
     }
   }
-
-  <!-- Analysis modal removed temporarily to fix template parsing; modal content available in details section below. -->
-<app-coin-analysis-modal
-  *ngIf="isAnalysisModalOpen"
-  [candidate]="selectedCandidate"
-  [marketType]="form.controls.marketType.value"
-  [usdcExecution]="usdcExecution"
-  [analysisText]="analysisText"
-  (close)="closeAnalysisModal()"
-  (copy)="copyFromModal($event)"
-  (notify)="showToast($event.message, $event.type)"
-></app-coin-analysis-modal>
-
-  @if (selectedCandidate; as candidate) {
-    <section class="details">
-      <div class="details-header">
-        <div class="title-block">
-          <span class="eyebrow">Selected coin</span>
-          <h2>{{ candidate.symbol }}</h2>
-        </div>
-
-        <button type="button" class="copy-button" (click)="copyAnalysis()">Copy for Analysis</button>
-      </div>
-
-      <details class="analysis-copy" [open]="false">
-        <summary>Raw analysis text</summary>
-        <pre>{{ analysisText }}</pre>
-      </details>
-
-      @if (form.controls.marketType.value === 'SPOT') {
-      <section class="execution-panel">
-        <div class="execution-header-compact">
-          <span class="eyebrow">Market Analysis / Grid Bot Execution</span>
-          @if (usdcExecution; as execution) {
-            @if (execution.executionSymbol && execution.executionSymbol !== execution.analysisSymbol) {
-              <div class="symbol-pairs">
-                <p><span class="symbol-label">Analysis</span><strong>{{ execution.analysisSymbol }}</strong></p>
-                <p><span class="symbol-label">Execution</span><strong>{{ execution.executionSymbol }}</strong></p>
-              </div>
-            } @else {
-              <p class="single-symbol"><strong>{{ execution.analysisSymbol || execution.executionSymbol || candidate.symbol }}</strong></p>
-            }
-          } @else {
-            <p class="single-symbol"><strong>{{ candidate.symbol }}</strong></p>
-          }
-        </div>
-
-        @if (usdcExecution; as execution) {
-          @if (execution.isLoading) {
-            <p class="loading">Loading USDC execution pair data...</p>
-          } @else {
-            <div class="summary-card execution-card compact">
-              <div class="decision-hero">
-                <div>
-                  <span class="eyebrow">Authoritative execution decision</span>
-                  <p class="decision-main">
-                    <span class="status" [ngClass]="executionDecisionClass(execution.decision)">{{ execution.decision }}</span>
-                  </p>
-                  <p class="decision-context">{{ execution.decisionContext }}</p>
-                </div>
-                <div class="decision-breakdown">
-                  <p>
-                    Market analysis:
-                    <span class="status" [ngClass]="executionDecisionClass(execution.analysisDecision)">{{ execution.analysisDecision }}</span>
-                  </p>
-                  <p>
-                    Execution pair eligibility:
-                    <span class="status" [ngClass]="executionDecisionClass(execution.executionEligibilityDecision)">
-                      {{ execution.executionEligibilityDecision }}
-                    </span>
-                  </p>
-                </div>
-              </div>
-
-              <div class="compact-summary-row">
-                <div class="summary-item">
-                  <span class="summary-label">Current Price</span>
-                  <strong>{{ formatMarketPrice(execution.market?.currentPrice) }}</strong>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">24h Change</span>
-                  <strong [class.positive]="(execution.market?.change24hPercent ?? 0) >= 0" [class.negative]="(execution.market?.change24hPercent ?? 0) < 0">
-                    {{ (execution.market?.change24hPercent ?? 0) >= 0 ? '+' : '' }}{{ execution.market?.change24hPercent | number: '1.1-2' }}%
-                  </strong>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">Market Score</span>
-                  <strong>{{ candidate.score | number: '1.2-2' }}</strong>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">Entry Score</span>
-                  <strong>{{ execution.entryScore | number: '1.0-0' }}</strong>
-                </div>
-                <div class="summary-item">
-                  <span class="summary-label">Entry Timing</span>
-                  <strong><span class="status" [ngClass]="executionStatusClass(execution.entryTiming)">{{ execution.entryTiming }}</span></strong>
-                </div>
-              </div>
-
-              <p class="compact-meta">
-                Pair availability:
-                <strong [class.ok-yes]="execution.available" [class.ok-no]="!execution.available">{{ execution.available ? 'YES' : 'NO' }}</strong>
-                · Market suitability:
-                <strong [class.ok-yes]="execution.marketSuitableForGrid" [class.ok-no]="!execution.marketSuitableForGrid">
-                  {{ execution.marketSuitableForGrid ? 'GOOD FOR GRID' : 'WEAK / HIGH RISK' }}
-                </strong>
-                · Liquidity: <strong>{{ execution.liquidityDecision }}</strong>
-              </p>
-              <p class="compact-meta">{{ execution.marketSuitabilityReason }}</p>
-              <p class="compact-meta">{{ execution.reason }}</p>
-              @if (execution.errorMessage) {
-                <p class="error">{{ execution.errorMessage }}</p>
-              }
-            </div>
-
-            @if (execution.available) {
-              <div class="summary-card compact-table-card">
-                <h3>Timeframe Comparison</h3>
-                <table class="comparison-table">
-                  <thead>
-                    <tr>
-                      <th>Metric</th>
-                      <th>1H</th>
-                      <th>15M</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>Support</td>
-                      <td>{{ formatMarketPrice(execution.analysis1h?.support) }}</td>
-                      <td>{{ formatMarketPrice(execution.analysis15m?.support) }}</td>
-                    </tr>
-                    <tr>
-                      <td>Resistance</td>
-                      <td>{{ formatMarketPrice(execution.analysis1h?.resistance) }}</td>
-                      <td>{{ formatMarketPrice(execution.analysis15m?.resistance) }}</td>
-                    </tr>
-                    <tr>
-                      <td>Position</td>
-                      <td>{{ execution.analysis1h?.positionInRangePercent | number: '1.0-0' }}%</td>
-                      <td>{{ execution.analysis15m?.positionInRangePercent | number: '1.0-0' }}%</td>
-                    </tr>
-                    <tr>
-                      <td>Volatility</td>
-                      <td>{{ execution.analysis1h?.volatilityPercent | number: '1.1-2' }}%</td>
-                      <td>{{ execution.analysis15m?.volatilityPercent | number: '1.1-2' }}%</td>
-                    </tr>
-                    <tr>
-                      <td>Trend</td>
-                      <td>{{ execution.analysis1h?.trendDirection ?? 'N/A' }}</td>
-                      <td>{{ execution.analysis15m?.trendDirection ?? 'N/A' }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <details class="summary-card checks-card" [open]="false">
-                <summary>Detailed Execution Checks</summary>
-                <div class="checks-preview">
-                  @for (check of execution.failedOrImportantChecks; track check.key) {
-                    <p>
-                      {{ check.label }}:
-                      <strong [class.ok-yes]="check.passed" [class.ok-no]="!check.passed">{{ check.passed ? 'PASS' : 'FAIL' }}</strong>
-                    </p>
-                  }
-                </div>
-                <div class="checks-all">
-                  @for (check of execution.allChecks; track check.key) {
-                    <p>
-                      {{ check.label }}:
-                      <strong [class.ok-yes]="check.passed" [class.ok-no]="!check.passed">{{ check.passed ? 'PASS' : 'FAIL' }}</strong>
-                    </p>
-                  }
-                </div>
-              </details>
-
-              @if (execution.recommendation; as recommendation) {
-                <div class="summary-card recommendation-card compact">
-                  <h3>Recommended Grid Setup</h3>
-                  <dl class="recommendation-grid">
-                    <div><dt>Investment</dt><dd>{{ recommendation.investmentUsdc }} USDC</dd></div>
-                    <div><dt>Entry</dt><dd>{{ formatMarketPrice(recommendation.entryLow) }} - {{ formatMarketPrice(recommendation.entryHigh) }}</dd></div>
-                    <div><dt>Grid Range</dt><dd>{{ formatMarketPrice(recommendation.gridLow) }} - {{ formatMarketPrice(recommendation.gridHigh) }}</dd></div>
-                    <div><dt>Grid Count</dt><dd>{{ recommendation.gridCount }}</dd></div>
-                    <div><dt>Stop Loss</dt><dd>{{ formatMarketPrice(recommendation.stopLoss) }}</dd></div>
-                    <div><dt>Take Profit</dt><dd>{{ formatMarketPrice(recommendation.takeProfit) }}</dd></div>
-                    <div><dt>Trailing Up</dt><dd>{{ recommendation.trailingUp ? 'ON' : 'OFF' }}</dd></div>
-                    <div><dt>Trailing Stop</dt><dd>{{ recommendation.trailingStopPercent | number: '1.1-2' }}%</dd></div>
-                    <div><dt>Risk</dt><dd>{{ recommendation.risk }}</dd></div>
-                    <div>
-                      <dt>Eligibility Decision</dt>
-                      <dd><span class="status" [ngClass]="executionDecisionClass(recommendation.executionDecision)">{{ recommendation.executionDecision }}</span></dd>
-                    </div>
-                  </dl>
-                </div>
-              }
-            }
-          }
-        }
-      </section>
-      }
-    </section>
-  }
+  @if (notice) { <p role="status">{{ notice }}</p> }
+  @if (selected) { <app-coin-analysis-modal [opportunity]="selected" [assessmentAgeWarning]="assessmentAgeWarning(selected)" [analysisText]="analysisText" (close)="selected = null" (copy)="copy($event)" (notify)="notice = $event.message" /> }
 </section>
-@if (toasts.length > 0) {
-  <div class="toasts" aria-live="polite">
-    @for (t of toasts; track t.id) {
-      <div class="toast" [class.error]="t.type === 'error'">{{ t.message }}</div>
-    }
-  </div>
-}
