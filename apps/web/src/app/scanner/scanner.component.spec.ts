@@ -79,6 +79,7 @@ const base: SpotGridOpportunity = {
 };
 
 const createResult = (): SpotGridResult => ({
+  duration: '12h',
   generatedAt: '2026-12-24T12:35:00Z',
   count: 5,
   total: 5,
@@ -145,9 +146,9 @@ describe('spot grid scanner', () => {
     const fixture = TestBed.createComponent(ScannerComponent);
     fixture.detectChanges();
     const c = fixture.componentInstance;
-    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 25000, limit: 100 });
+    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 25000, limit: 100, duration: '12h' });
     expect(c.filter).toBe('ALL');
-    expect(c.selectedDuration).toBe('24h');
+    expect(c.selectedDuration).toBe('12h');
     expect(c.warningsExpanded).toBe(false);
     expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC', 'ETH-USDC', 'SOL-USDC', 'XRP-USDC', 'ADA-USDC']);
     expect(fixture.nativeElement.textContent).toContain('2026-12-24 12:34:56.123');
@@ -239,7 +240,7 @@ describe('spot grid scanner', () => {
     const fixture = TestBed.createComponent(ScannerComponent);
     fixture.detectChanges();
     const c = fixture.componentInstance;
-    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 12345, limit: 42 });
+    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 12345, limit: 42, duration: '12h' });
     expect(c.filter).toBe('READY');
     expect(c.selectedDuration).toBe('12h');
     expect(c.warningsExpanded).toBe(true);
@@ -254,7 +255,7 @@ describe('spot grid scanner', () => {
     malformedFixture.detectChanges();
     const malformed = malformedFixture.componentInstance;
     expect(malformed.filter).toBe('ALL');
-    expect(malformed.selectedDuration).toBe('24h');
+    expect(malformed.selectedDuration).toBe('12h');
     expect(malformed.warningsExpanded).toBe(false);
     malformedFixture.destroy();
   });
@@ -273,7 +274,7 @@ describe('spot grid scanner', () => {
     const fixture = TestBed.createComponent(ScannerComponent);
     fixture.detectChanges();
     const c = fixture.componentInstance;
-    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 777, limit: 33 });
+    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 777, limit: 33, duration: '24h' });
     const stillStored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
     expect(stillStored.minTurnover).toBe(777);
     c.setSelectedDuration('12h');
@@ -316,6 +317,32 @@ describe('spot grid scanner', () => {
     fixture.detectChanges();
     expect(c.state).toBe('error');
     expect(fixture.nativeElement.textContent).toContain('Unable to load');
+    fixture.destroy();
+  });
+
+  it('switching duration auto-runs a fresh scan with duration query and ignores stale older responses', () => {
+    const first = new Subject<SpotGridResult>();
+    const second = new Subject<SpotGridResult>();
+    api.getSpotGridOpportunities.mockReset();
+    api.getSpotGridOpportunities.mockReturnValueOnce(first).mockReturnValueOnce(second);
+
+    const fixture = TestBed.createComponent(ScannerComponent);
+    const c = fixture.componentInstance;
+    fixture.detectChanges();
+    expect(api.getSpotGridOpportunities).toHaveBeenNthCalledWith(1, { minTurnover: 25000, limit: 100, duration: '12h' });
+    expect(c.state).toBe('loading');
+
+    c.setSelectedDuration('24h');
+    expect(api.getSpotGridOpportunities).toHaveBeenNthCalledWith(2, { minTurnover: 25000, limit: 100, duration: '24h' });
+    expect(c.state).toBe('loading');
+
+    first.next({ ...createResult(), duration: '12h', opportunities: [{ ...createResult().opportunities[0]!, symbol: 'OLD-USDC' }] });
+    expect(c.opportunities.map((x) => x.symbol)).not.toContain('OLD-USDC');
+
+    second.next({ ...createResult(), duration: '24h', opportunities: [{ ...createResult().opportunities[0]!, symbol: 'NEW-USDC' }] });
+    fixture.detectChanges();
+    expect(c.opportunities.map((x) => x.symbol)).toEqual(['NEW-USDC']);
+    expect(c.selectedDuration).toBe('24h');
     fixture.destroy();
   });
 });

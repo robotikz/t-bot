@@ -40,13 +40,47 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(END); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 describe('read-only spot-grid API', () => {
+  it('defaults to 12h duration and returns effective duration in response', async () => {
+    const f = fixture();
+    const response = await f.app.inject(url);
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.duration).toBe('12h');
+    await f.app.close();
+  });
+
+  it('uses selected duration window and isolates snapshot state per duration', async () => {
+    const f = fixture();
+    const now = END;
+    const candles15 = Array.from({ length: 140 }, (_, i) => {
+      const ts = now - (140 - i) * M15;
+      const close = i < 80 ? 104 : 106;
+      return candle(ts, close, 100, 110);
+    });
+    const candles5 = Array.from({ length: 140 * 3 }, (_, i) => candle(now - (140 * 3 - i) * M5, 105, 100, 110));
+    f.set15(candles15);
+    f.set5(candles5);
+
+    const twelve = (await f.app.inject(`${url}?duration=12h`)).json().opportunities[0];
+    const twentyFour = (await f.app.inject(`${url}?duration=24h`)).json().opportunities[0];
+
+    expect((await f.app.inject(`${url}?duration=12h`)).json().duration).toBe('12h');
+    expect((await f.app.inject(`${url}?duration=24h`)).json().duration).toBe('24h');
+
+    expect(twelve.range.durationMs).toBe(48 * M15);
+    expect(twentyFour.range.durationMs).toBe(96 * M15);
+    expect(twelve.range.boundaryVersion).not.toBe(twentyFour.range.boundaryVersion);
+    expect(twelve.rangeState.version).not.toBe(twentyFour.rangeState.version);
+    await f.app.close();
+  });
+
   it('joins OKX spot, maps 5m, uses unknown fees and exposes honest source times', async () => {
     const f = fixture();
     f.set5([...f.get5().slice(0, -1), candle(END - M5, 98, 98, 110)]);
     const response = await f.app.inject(url);
     expect(response.statusCode).toBe(200);
     const body = response.json();
-    expect(body).toMatchObject({ exchange: 'OKX', quoteCoin: 'USDC', timeframe: '15m', generatedAt: new Date(END).toISOString(), count: 1, total: 1, unresolvedSymbols: [] });
+    expect(body).toMatchObject({ exchange: 'OKX', quoteCoin: 'USDC', timeframe: '15m', duration: '12h', generatedAt: new Date(END).toISOString(), count: 1, total: 1, unresolvedSymbols: [] });
     expect(body.warnings).toEqual(expect.arrayContaining([expect.stringContaining('process-local')]));
     expect(body.opportunities[0]).toMatchObject({ status: 'DOWNSIDE_RISK', gridProfit: { state: 'UNKNOWN', buyFeeRate: null, sellFeeRate: null }, timestamps: { tickerAt: new Date(END).toISOString(), candle5mAt: new Date(END).toISOString() }, rangeState: { state: 'ACTIVE', persistence: 'PROCESS_MEMORY' } });
     expect(body.opportunities[0].breakout.observations.map((v: { code: string }) => v.code)).toContain('DOWNSIDE_BREAK');
@@ -236,7 +270,7 @@ describe('read-only spot-grid API', () => {
     await f.app.close();
   });
 
-  it.each(['exchange=foo', 'quoteCoin=USDT', 'timeframe=1h', 'limit=0', 'limit=501', 'limit=1.5', 'limit=Infinity', 'minTurnover=NaN', 'minTurnover=-1', 'limit=1&limit=2', 'quoteCoin='])('rejects invalid parameters: %s', async (query) => {
+  it.each(['exchange=foo', 'quoteCoin=USDT', 'timeframe=1h', 'duration=36h', 'duration=', 'limit=0', 'limit=501', 'limit=1.5', 'limit=Infinity', 'minTurnover=NaN', 'minTurnover=-1', 'limit=1&limit=2', 'quoteCoin='])('rejects invalid parameters: %s', async (query) => {
     const f = fixture();
     expect((await f.app.inject(`${url}?${query}`)).statusCode).toBe(400);
     expect(f.service.getCandles).not.toHaveBeenCalled();

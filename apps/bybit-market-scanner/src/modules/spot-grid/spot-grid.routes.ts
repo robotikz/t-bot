@@ -21,6 +21,14 @@ export function registerSpotGridRoutes(app: FastifyInstance, market: MarketServi
       throw new ValidationError('INVALID_QUOTE_COIN', 'OKX supports USDC only; quoteCoin must be an alphanumeric asset');
     }
     if (text('timeframe', '15M') !== '15M') throw new ValidationError('INVALID_TIMEFRAME', 'Only 15m is supported');
+    const durationRaw = raw.duration;
+    let duration: '12h' | '24h' = '12h';
+    if (durationRaw !== undefined) {
+      if (typeof durationRaw !== 'string' || !durationRaw.trim()) throw new ValidationError('INVALID_DURATION', 'duration must be 12h or 24h');
+      const normalized = durationRaw.trim().toLowerCase();
+      if (normalized !== '12h' && normalized !== '24h') throw new ValidationError('INVALID_DURATION', 'duration must be 12h or 24h');
+      duration = normalized;
+    }
     const number = (name: string, fallback: number, min: number, max: number, integer = false): number => {
       const value = raw[name];
       if (value === undefined) return fallback;
@@ -33,7 +41,7 @@ export function registerSpotGridRoutes(app: FastifyInstance, market: MarketServi
       }
       return n;
     };
-    const query: SpotGridQuery = { exchange, quoteCoin, minTurnover: number('minTurnover', 0, 0, 1e15), limit: number('limit', 100, 1, 500, true) };
+    const query: SpotGridQuery = { exchange, quoteCoin, minTurnover: number('minTurnover', 0, 0, 1e15), limit: number('limit', 100, 1, 500, true), duration };
     return service.scan(query);
   });
 }

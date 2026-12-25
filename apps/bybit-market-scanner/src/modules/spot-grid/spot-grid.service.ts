@@ -4,7 +4,7 @@ import { ValidationError } from '../../shared/errors/app-error.js';
 import { mapWithConcurrency } from '../../shared/utils/promise-pool.js';
 import { analyzeOpportunity, DEFAULT_CONFIG, type AnalyzeInput, type Opportunity } from './domain/index.js';
 
-export interface SpotGridQuery { exchange: 'OKX' | 'BYBIT'; quoteCoin: string; minTurnover: number; limit: number }
+export interface SpotGridQuery { exchange: 'OKX' | 'BYBIT'; quoteCoin: string; minTurnover: number; limit: number; duration: '12h' | '24h' }
 interface Snapshot {
   referenceEnd: number;
   version: string;
@@ -21,6 +21,7 @@ interface Snapshot {
 const M15 = 900_000;
 const M5 = 300_000;
 const MAX_AGE = 7 * 24 * 60 * 60_000;
+const DURATION_REFERENCE_CANDLES: Record<SpotGridQuery['duration'], number> = { '12h': 48, '24h': 96 };
 const rank: Record<Opportunity['status'], number> = { READY_TO_LAUNCH: 0, WAIT_LOW_ZONE: 1, WAIT_RANGE: 2, RANGE_INVALID: 3, DOWNSIDE_RISK: 4, UP_BREAKOUT: 5 };
 
 function envNumber(name: string, validate: (v: number) => boolean): number | undefined {
@@ -100,7 +101,7 @@ export class SpotGridService {
       else unresolvedSymbols.push({ symbol: eligible[i]!.symbol, reasonCode: 'INVALID_MARKET_DATA', detail: r.error instanceof Error ? r.error.message : 'Invalid market data' });
     });
     opportunities.sort((a, b) => b.score - a.score || b.turnover24h - a.turnover24h || a.symbol.localeCompare(b.symbol));
-    return { exchange: query.exchange, quoteCoin: query.quoteCoin, timeframe: '15m', generatedAt: new Date().toISOString(), count: Math.min(query.limit, opportunities.length), total: opportunities.length, opportunities: opportunities.slice(0, query.limit), unresolvedSymbols,
+    return { exchange: query.exchange, quoteCoin: query.quoteCoin, timeframe: '15m', duration: query.duration, generatedAt: new Date().toISOString(), count: Math.min(query.limit, opportunities.length), total: opportunities.length, opportunities: opportunities.slice(0, query.limit), unresolvedSymbols,
       warnings: ['Snapshots are process-local and are lost on restart; instances do not share state.', 'On first observation the historical range may already have rolled past an earlier breakout.', 'Results are observational only; no orders are placed.'] };
   }
 
@@ -120,8 +121,9 @@ export class SpotGridService {
     const fresh5 = await fetch('5m');
     checkFatal();
     const now = Date.now();
-    const key = `${query.exchange}:${ticker.symbol}`;
+    const key = `${query.exchange}:${ticker.symbol}:${query.duration}`;
     let snap = this.snapshots.get(key);
+    const referenceCandles = DURATION_REFERENCE_CANDLES[query.duration];
     const clean15 = merge([], fresh15, M15, now);
     const clean5 = merge([], fresh5, M5, now);
     // Do not backfill the frozen reference: a shorter valid reference must not
@@ -158,7 +160,10 @@ export class SpotGridService {
     if (tickerTimestamp === null) warnings.push('Bybit ticker source timestamp is unavailable; local mapping time is not a source timestamp.');
     const input: AnalyzeInput = { symbol: ticker.symbol, exchange: query.exchange, quoteCoin: query.quoteCoin,
       ticker: { price: ticker.lastPrice, turnover24h: ticker.turnover24h, timestamp: tickerTimestamp }, candles15m: fifteen, candles5m: five, now,
-      useTicker: tickerTimestamp !== null, ...cfg, ...(snap ? { referenceEndTime: snap.referenceEnd } : {}) };
+      useTicker: tickerTimestamp !== null,
+      config: { referenceCandles },
+      ...cfg,
+      ...(snap ? { referenceEndTime: snap.referenceEnd } : {}) };
     const result = analyzeOpportunity(input);
     if (!snap && result.range && !invalid15) {
       snap = { referenceEnd: Date.parse(result.range.referenceEndTime), version: result.range.boundaryVersion, low: result.range.low, high: result.range.high, fifteen, five, lastTickerSide: null, tickerEvents: [], latestDownsideAt: null, latestReentryAt: null, invalidationReason: null };

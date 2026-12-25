@@ -129,6 +129,7 @@ export interface SpotGridOpportunity {
 }
 
 export interface SpotGridResult {
+  duration: '12h' | '24h';
   generatedAt: string;
   count: number;
   total: number;
@@ -140,6 +141,7 @@ export interface SpotGridResult {
 export interface SpotGridQuery {
   minTurnover?: number;
   limit?: number;
+  duration?: '12h' | '24h';
 }
 
 @Injectable({ providedIn: 'root' })
@@ -147,7 +149,7 @@ export class ScannerService {
   constructor(private readonly http: HttpClient) {}
 
   getSpotGridOpportunities(query: SpotGridQuery = {}): Observable<SpotGridResult> {
-    let params = new HttpParams().set('exchange', 'OKX').set('quoteCoin', 'USDC').set('timeframe', '15m');
+    let params = new HttpParams().set('exchange', 'OKX').set('quoteCoin', 'USDC').set('timeframe', '15m').set('duration', query.duration ?? '12h');
     if (query.minTurnover != null) params = params.set('minTurnover', String(query.minTurnover));
     if (query.limit != null) params = params.set('limit', String(query.limit));
     return this.http.get<SpotGridResult>(`${API_BASE_URL}/spot-grid/opportunities`, { params });

@@ -90,7 +90,7 @@ export class ScannerComponent {
   filter: Filter = 'ALL';
   sort: SortColumn | null = null;
   direction: SortDirection = 'asc';
-  selectedDuration: DurationSelection = '24h';
+  selectedDuration: DurationSelection = '12h';
   warningsExpanded = false;
   expanded = new Set<string>();
   selected: SpotGridOpportunity | null = null;
@@ -125,6 +125,7 @@ export class ScannerComponent {
     this.request = this.service.getSpotGridOpportunities({
       ...(minTurnover != null ? { minTurnover } : {}),
       ...(limit != null ? { limit } : {}),
+      duration: this.selectedDuration,
     }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (result) => {
         if (requestId !== this.requestId) return;
@@ -173,8 +174,9 @@ export class ScannerComponent {
   }
 
   setSelectedDuration(duration: DurationSelection): void {
+    if (this.selectedDuration === duration) return;
     this.selectedDuration = duration;
-    this.persistSettings();
+    this.scan();
   }
 
   toggleWarnings(): void {

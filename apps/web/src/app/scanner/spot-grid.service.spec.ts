@@ -11,6 +11,7 @@ describe('spot grid read-only client', () => {
     const service = TestBed.inject(ScannerService);
     const http = TestBed.inject(HttpTestingController);
     const result = {
+      duration: '12h',
       generatedAt: '2026-12-24T12:00:00Z',
       count: 0,
       total: 0,
@@ -19,10 +20,10 @@ describe('spot grid read-only client', () => {
       warnings: [],
     };
     let response: unknown;
-    service.getSpotGridOpportunities({ minTurnover: 0, limit: 25 }).subscribe(value => response = value);
+    service.getSpotGridOpportunities({ minTurnover: 0, limit: 25, duration: '24h' }).subscribe(value => response = value);
     const request = http.expectOne(req => req.url === '/api/spot-grid/opportunities');
     expect(request.request.method).toBe('GET');
-    expect(request.request.params.toString()).toBe('exchange=OKX&quoteCoin=USDC&timeframe=15m&minTurnover=0&limit=25');
+    expect(request.request.params.toString()).toBe('exchange=OKX&quoteCoin=USDC&timeframe=15m&duration=24h&minTurnover=0&limit=25');
     request.flush(result);
     expect(response).toEqual(result);
     http.verify();
