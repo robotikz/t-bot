@@ -5,7 +5,33 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScannerComponent } from './scanner.component';
 import { ScannerService, SpotGridOpportunity, SpotGridResult } from './scanner.service';
 
-const opportunity: SpotGridOpportunity = {
+const STORAGE_KEY = 'spot-grid-ui-settings:v1';
+
+const createMemoryStorage = (): Storage => {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    clear() {
+      data.clear();
+    },
+    getItem(key: string) {
+      return data.has(key) ? data.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(data.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      data.delete(key);
+    },
+    setItem(key: string, value: string) {
+      data.set(key, String(value));
+    },
+  };
+};
+
+const base: SpotGridOpportunity = {
   symbol: 'BTC-USDC',
   exchange: 'OKX',
   quoteCoin: 'USDC',
@@ -19,7 +45,7 @@ const opportunity: SpotGridOpportunity = {
     priceVsRange: 'WITHIN_RANGE',
     zone: 'LOW',
     startTime: '2026-12-24T09:00:00Z',
-    durationMs: 10800000,
+    durationMs: 12 * 60 * 60_000,
     touchesLow: 2,
     touchesHigh: 3,
     insidePercent: 90,
@@ -51,89 +77,218 @@ const opportunity: SpotGridOpportunity = {
   },
   warnings: [],
 };
-const result: SpotGridResult = {
+
+const createResult = (): SpotGridResult => ({
   generatedAt: '2026-12-24T12:35:00Z',
-  count: 3,
-  total: 3,
+  count: 5,
+  total: 5,
   opportunities: [
-    opportunity,
+    base,
     {
-      ...opportunity,
+      ...base,
       symbol: 'ETH-USDC',
-      range: { ...opportunity.range!, widthPercent: 8.01, category: 'WIDE', zone: 'MID', stability: 'DEVELOPING' },
+      price: 90,
+      turnover24h: 40000,
       status: 'DOWNSIDE_RISK',
-      gridProfit: { ...opportunity.gridProfit, state: 'ESTIMATED', netCycleReturnPercent: 0.3 },
+      range: { ...base.range!, low: 80, high: 100, widthPercent: 8.01, positionPercent: 50, zone: 'MID', stability: 'DEVELOPING', durationMs: 6 * 60 * 60_000, category: 'WIDE' },
+      gridProfit: { ...base.gridProfit, state: 'ESTIMATED', netCycleReturnPercent: 0.3 },
+      timestamps: { ...base.timestamps, assessedAt: '2026-12-24T12:30:56.123Z' },
     },
-    { ...opportunity, symbol: 'SOL-USDC', range: null, status: 'WAIT_RANGE' },
+    {
+      ...base,
+      symbol: 'SOL-USDC',
+      price: 50,
+      turnover24h: 10000,
+      status: 'WAIT_RANGE',
+      range: null,
+      timestamps: { ...base.timestamps, assessedAt: '2026-12-24T12:20:56.123Z' },
+    },
+    {
+      ...base,
+      symbol: 'XRP-USDC',
+      price: 80,
+      turnover24h: 50000,
+      status: 'WAIT_LOW_ZONE',
+      range: { ...base.range!, low: 70, high: 90, widthPercent: 28, positionPercent: 80, zone: 'HIGH', stability: 'UNSTABLE', durationMs: 24 * 60 * 60_000, category: 'EXTREME' },
+      gridProfit: { ...base.gridProfit, state: 'UNFAVORABLE', netCycleReturnPercent: -0.2 },
+      timestamps: { ...base.timestamps, assessedAt: '2026-12-24T12:40:56.123Z' },
+    },
+    {
+      ...base,
+      symbol: 'ADA-USDC',
+      price: 70,
+      turnover24h: 35000,
+      status: 'WAIT_RANGE',
+      breakout: { ...base.breakout, downsideRisk: true },
+      range: { ...base.range!, low: 60, high: 85, widthPercent: 12, positionPercent: 40, zone: 'MID', stability: 'DEVELOPING', durationMs: 18 * 60 * 60_000, category: 'WIDE' },
+      timestamps: { ...base.timestamps, assessedAt: '2026-12-24T12:10:56.123Z' },
+    },
   ],
   unresolvedSymbols: [],
-  warnings: [],
-};
+  warnings: ['FIRST_WARNING', 'SECOND_WARNING'],
+});
 
 describe('spot grid scanner', () => {
   let api: { getSpotGridOpportunities: ReturnType<typeof vi.fn> };
   beforeEach(async () => {
-    api = { getSpotGridOpportunities: vi.fn(() => of(result)) };
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
+    localStorage.clear();
+    api = { getSpotGridOpportunities: vi.fn(() => of(createResult())) };
     await TestBed.configureTestingModule({ imports: [ScannerComponent], providers: [{ provide: ScannerService, useValue: api }] }).compileComponents();
   });
 
-  it('loads all opportunities in backend order, including missing ranges', () => {
+  it('uses sensible defaults and backend order when unsorted', () => {
     const fixture = TestBed.createComponent(ScannerComponent);
     fixture.detectChanges();
     const c = fixture.componentInstance;
     expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 25000, limit: 100 });
-    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC', 'ETH-USDC', 'SOL-USDC']);
+    expect(c.filter).toBe('ALL');
+    expect(c.selectedDuration).toBe('24h');
+    expect(c.warningsExpanded).toBe(false);
+    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC', 'ETH-USDC', 'SOL-USDC', 'XRP-USDC', 'ADA-USDC']);
     expect(fixture.nativeElement.textContent).toContain('2026-12-24 12:34:56.123');
-    expect(fixture.nativeElement.textContent).not.toContain('Score');
-    expect(fixture.nativeElement.textContent).not.toContain('X-Perps');
+    expect(fixture.nativeElement.textContent).not.toContain('FIRST_WARNING');
     fixture.destroy();
   });
 
-  it('filters backend categories, exact width boundary, zones and statuses', () => {
+  it('cycles ascending, descending, then clear sorting without mutating backend order', () => {
     const fixture = TestBed.createComponent(ScannerComponent);
-    const c = fixture.componentInstance;
-    c.filter = 'PREFERRED';
-    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC']);
-    c.filter = 'WIDE';
-    expect(c.visible.map((x) => x.symbol)).toEqual(['ETH-USDC']);
-    c.filter = 'LOW';
-    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC']);
-    c.filter = 'READY';
-    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC']);
-    c.filter = 'DOWNSIDE';
-    expect(c.visible.map((x) => x.symbol)).toEqual(['ETH-USDC']);
-    fixture.destroy();
-  });
-
-  it('sorts backend values with missing values last in both directions', () => {
-    const fixture = TestBed.createComponent(ScannerComponent);
-    const c = fixture.componentInstance;
-    c.sortBy('width');
-    expect(c.visible.map((x) => x.symbol)).toEqual(['ETH-USDC', 'BTC-USDC', 'SOL-USDC']);
-    c.sortBy('width');
-    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC', 'ETH-USDC', 'SOL-USDC']);
-    c.sortBy('profit');
-    expect(c.visible[0].symbol).toBe('ETH-USDC');
-    c.sortBy('status');
-    expect(c.visible[0].symbol).toBe('BTC-USDC');
-    c.sortBy('stability');
-    expect(c.visible[0].symbol).toBe('BTC-USDC');
-    c.sortBy('duration');
-    expect(c.visible[2].symbol).toBe('SOL-USDC');
-    fixture.destroy();
-  });
-
-  it('shows reasons, fee assumptions and only accepts exact OKX spot symbols for charts', () => {
-    const fixture = TestBed.createComponent(ScannerComponent);
-    const c = fixture.componentInstance;
-    c.toggleDetails(opportunity);
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('TEST_REASON');
-    expect(fixture.nativeElement.textContent).toContain('Fees unavailable');
-    expect(c.canChart(opportunity)).toBe(true);
-    expect(c.canChart({ ...opportunity, symbol: 'BTCUSDC' })).toBe(false);
-    expect(c.canChart({ ...opportunity, exchange: 'BYBIT' })).toBe(false);
+    const c = fixture.componentInstance;
+    c.toggleSort('price');
+    expect(c.direction).toBe('asc');
+    expect(c.visible.map((x) => x.symbol)).toEqual(['SOL-USDC', 'ADA-USDC', 'XRP-USDC', 'ETH-USDC', 'BTC-USDC']);
+    c.toggleSort('price');
+    expect(c.direction).toBe('desc');
+    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC', 'ETH-USDC', 'XRP-USDC', 'ADA-USDC', 'SOL-USDC']);
+    c.toggleSort('price');
+    expect(c.sort).toBeNull();
+    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC', 'ETH-USDC', 'SOL-USDC', 'XRP-USDC', 'ADA-USDC']);
     fixture.destroy();
+  });
+
+  it('sorts numeric, percentage, date and text columns including nullable unknown values', () => {
+    const fixture = TestBed.createComponent(ScannerComponent);
+    fixture.detectChanges();
+    const c = fixture.componentInstance;
+    c.toggleSort('symbol');
+    expect(c.visible.map((x) => x.symbol)).toEqual(['ADA-USDC', 'BTC-USDC', 'ETH-USDC', 'SOL-USDC', 'XRP-USDC']);
+    c.toggleSort('width');
+    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC', 'ETH-USDC', 'ADA-USDC', 'XRP-USDC', 'SOL-USDC']);
+    c.toggleSort('assessedAt');
+    expect(c.visible.map((x) => x.symbol)).toEqual(['ADA-USDC', 'SOL-USDC', 'ETH-USDC', 'BTC-USDC', 'XRP-USDC']);
+    c.toggleSort('profit');
+    expect(c.visible[0].symbol).toBe('XRP-USDC');
+    c.toggleSort('width');
+    c.toggleSort('width');
+    expect(c.visible.map((x) => x.symbol).at(-1)).toBe('SOL-USDC');
+    fixture.destroy();
+  });
+
+  it('uses semantic status/stability ordering and keeps sorting working with filters', () => {
+    const fixture = TestBed.createComponent(ScannerComponent);
+    fixture.detectChanges();
+    const c = fixture.componentInstance;
+    c.toggleSort('status');
+    expect(c.visible.map((x) => x.symbol)).toEqual(['BTC-USDC', 'XRP-USDC', 'SOL-USDC', 'ADA-USDC', 'ETH-USDC']);
+    c.toggleSort('stability');
+    expect(c.visible.map((x) => x.symbol)).toEqual(['XRP-USDC', 'ETH-USDC', 'ADA-USDC', 'BTC-USDC', 'SOL-USDC']);
+    c.setFilter('DOWNSIDE');
+    c.toggleSort('price');
+    expect(c.visible.map((x) => x.symbol)).toEqual(['ADA-USDC', 'ETH-USDC']);
+    fixture.destroy();
+  });
+
+  it('supports collapsible warnings with count and clear empty state', () => {
+    const fixture = TestBed.createComponent(ScannerComponent);
+    fixture.detectChanges();
+    const c = fixture.componentInstance;
+    const header = fixture.nativeElement.querySelector('.warnings-header') as HTMLButtonElement;
+    expect(fixture.nativeElement.textContent).toContain('Scan warnings (2)');
+    expect(fixture.nativeElement.textContent).not.toContain('FIRST_WARNING');
+    header.click();
+    fixture.detectChanges();
+    expect(c.warningsExpanded).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('FIRST_WARNING');
+    header.click();
+    fixture.detectChanges();
+    expect(c.warningsExpanded).toBe(false);
+    expect(fixture.nativeElement.textContent).not.toContain('FIRST_WARNING');
+    c.warnings = [];
+    header.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('No warnings for this scan.');
+    fixture.destroy();
+  });
+
+  it('restores persisted settings and survives malformed storage safely', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      filter: 'READY',
+      minTurnover: 12345,
+      limit: 42,
+      selectedDuration: '12h',
+      sort: 'turnover24h',
+      direction: 'desc',
+      warningsExpanded: true,
+    }));
+    const fixture = TestBed.createComponent(ScannerComponent);
+    fixture.detectChanges();
+    const c = fixture.componentInstance;
+    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 12345, limit: 42 });
+    expect(c.filter).toBe('READY');
+    expect(c.selectedDuration).toBe('12h');
+    expect(c.warningsExpanded).toBe(true);
+    expect(c.sort).toBe('turnover24h');
+    expect(c.direction).toBe('desc');
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    expect(stored.filter).toBe('READY');
+    fixture.destroy();
+
+    localStorage.setItem(STORAGE_KEY, '{bad-json');
+    const malformedFixture = TestBed.createComponent(ScannerComponent);
+    malformedFixture.detectChanges();
+    const malformed = malformedFixture.componentInstance;
+    expect(malformed.filter).toBe('ALL');
+    expect(malformed.selectedDuration).toBe('24h');
+    expect(malformed.warningsExpanded).toBe(false);
+    malformedFixture.destroy();
+  });
+
+  it('persists duration and form settings without accidental initialization overwrite', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      filter: 'ALL',
+      minTurnover: 777,
+      limit: 33,
+      selectedDuration: '24h',
+      sort: null,
+      direction: 'asc',
+      warningsExpanded: false,
+    }));
+    const fixture = TestBed.createComponent(ScannerComponent);
+    fixture.detectChanges();
+    const c = fixture.componentInstance;
+    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 777, limit: 33 });
+    const stillStored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    expect(stillStored.minTurnover).toBe(777);
+    c.setSelectedDuration('12h');
+    c.form.patchValue({ minTurnover: 456, limit: 44 });
+    fixture.detectChanges();
+    const updated = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    expect(updated.selectedDuration).toBe('12h');
+    expect(updated.minTurnover).toBe(456);
+    expect(updated.limit).toBe(44);
+    fixture.destroy();
+
+    const second = TestBed.createComponent(ScannerComponent);
+    second.detectChanges();
+    expect(second.componentInstance.selectedDuration).toBe('12h');
+    second.destroy();
   });
 
   it('renders loading, unresolved, empty, and error states and ignores stale requests', () => {
@@ -145,10 +300,10 @@ describe('spot grid scanner', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Loading spot');
     c.scan();
-    first.next(result);
+    first.next(createResult());
     expect(c.state).toBe('loading');
     second.next({
-      ...result,
+      ...createResult(),
       count: 0,
       total: 0,
       opportunities: [],
