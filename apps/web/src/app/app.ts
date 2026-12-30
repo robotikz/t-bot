@@ -3,7 +3,6 @@ import { Component, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { MarketSelectionService, MarketType } from './market-selection.service';
 
 @Component({
   selector: 'app-root',
@@ -14,12 +13,7 @@ import { MarketSelectionService, MarketType } from './market-selection.service';
 })
 export class App {
   private readonly document = inject(DOCUMENT);
-  readonly marketSelection = inject(MarketSelectionService);
   darkMode = this.readTheme();
-
-  onMarketChange(value: string): void {
-    if (value === 'SPOT' || value === 'UM_XPERP') this.marketSelection.setMarketType(value as MarketType);
-  }
 
   constructor() {
     this.applyTheme();

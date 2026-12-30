@@ -43,6 +43,12 @@ describe('DashboardComponent', () => {
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(fixture.nativeElement.querySelector('h1')?.textContent?.trim()).toBe('Market Signals');
     expect((fixture.nativeElement.querySelector('.scan-button') as HTMLButtonElement).textContent?.trim()).toBe('Scan Market');
+    const marketSelector = fixture.nativeElement.querySelector('select[aria-label="Signals market"]') as HTMLSelectElement;
+    expect(marketSelector).toBeTruthy();
+    expect(Array.from(marketSelector.options, (option) => ({ value: option.value, text: option.textContent?.trim() }))).toEqual([
+      { value: 'SPOT', text: 'USDC Spot' },
+      { value: 'UM_XPERP', text: 'USD UM X-Perps' },
+    ]);
     expect(Array.from(fixture.nativeElement.querySelectorAll('select[aria-label="Automatic scan interval"] option') as NodeListOf<HTMLOptionElement>, (option) => option.value)).toEqual(['30', '60']);
     expect(text).toContain('OKX Momentum Signals');
     const modeOptions = Array.from(fixture.nativeElement.querySelectorAll('select[aria-label="Signal mode"] option') as NodeListOf<HTMLOptionElement>);
@@ -66,6 +72,34 @@ describe('DashboardComponent', () => {
     expect(panels[1].querySelector('.alerts-panel')).toBeTruthy();
     panels[0].open = false;
     expect(panels[1].open).toBe(true);
+    fixture.destroy();
+    http.verify();
+  });
+
+  it('switches market from the Market Signals selector and persists the selection', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+    http.expectOne('/api/health').flush({ status: 'ok' });
+    const oldSignals = http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'SPOT');
+    const oldActivity = http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'SPOT');
+    const selector = fixture.nativeElement.querySelector('select[aria-label="Signals market"]') as HTMLSelectElement;
+    expect(selector.value).toBe('SPOT');
+    selector.value = 'UM_XPERP';
+    selector.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(oldSignals.cancelled).toBe(true);
+    expect(oldActivity.cancelled).toBe(true);
+    expect(localStorage.getItem('tbot.marketType')).toBe('UM_XPERP');
+    http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'UM_XPERP').flush({ data: [] });
+    http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'UM_XPERP').flush({ data: {
+      counters: { wsStatus: 'CONNECTED', receivedTrades: 0, activeInstruments: 0, pumpAlerts: 0, dumpAlerts: 0 },
+      events: [],
+    } });
     fixture.destroy();
     http.verify();
   });

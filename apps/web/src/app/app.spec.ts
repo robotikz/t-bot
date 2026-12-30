@@ -33,17 +33,7 @@ describe('App', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('mat-toolbar span')?.textContent).toContain('Trading Platform');
     expect(compiled.querySelector('button[routerLink="/dashboard"]')?.textContent?.trim()).toBe('Market Signals');
-  });
-
-  it('updates the shared market from the global selector', () => {
-    const fixture = TestBed.createComponent(App);
-    fixture.detectChanges();
-    const selector = fixture.nativeElement.querySelector('[aria-label="Global market"]') as HTMLSelectElement;
-    expect(selector.value).toBe('SPOT');
-    selector.value = 'UM_XPERP';
-    selector.dispatchEvent(new Event('change'));
-    expect(fixture.componentInstance.marketSelection.marketType).toBe('UM_XPERP');
-    expect(localStorage.getItem('tbot.marketType')).toBe('UM_XPERP');
+    expect(compiled.querySelector('[aria-label="Global market"]')).toBeNull();
   });
 
   it('saves the chosen theme and restores it in a new app instance', () => {

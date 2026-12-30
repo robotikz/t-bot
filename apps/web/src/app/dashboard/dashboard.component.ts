@@ -127,6 +127,12 @@ interface OkxActivityPayload {
     <section class="card">
       <h1>Market Signals</h1>
       <p>Backend status: {{ backendStatus }}</p>
+      <label class="market-selector">Market
+        <select class="mini-btn" [value]="selectedMarketType" (change)="onMarketChange($any($event.target).value)" aria-label="Signals market">
+          <option value="SPOT">USDC Spot</option>
+          <option value="UM_XPERP">USD UM X-Perps</option>
+        </select>
+      </label>
 
       <details class="dashboard-panel manual-scanner-panel" #manualScannerPanel [open]="manualScannerPanelOpen" (toggle)="savePanelState('manual-scanner', manualScannerPanel.open)">
         <summary><h2>Manual OKX Scanner</h2></summary>
@@ -354,6 +360,13 @@ interface OkxActivityPayload {
       h2 {
         display: inline;
         font-size: 1.5rem;
+      }
+
+      .market-selector {
+        margin-top: 0.8rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.55rem;
       }
 
       .dashboard-panel {
@@ -688,6 +701,10 @@ export class DashboardComponent implements OnInit, OnDestroy {
   get hasEstimatedTurnover(): boolean { return this.scalpingSignals.some((signal) => signal.turnoverEstimated === true); }
   get manualScanPercent(): number {
     return this.manualScanTotal > 0 ? Math.floor((this.manualScanScanned / this.manualScanTotal) * 100) : 0;
+  }
+
+  onMarketChange(value: string): void {
+    if (value === 'SPOT' || value === 'UM_XPERP') this.marketSelection.setMarketType(value);
   }
 
   setSignalMode(mode: string): void {
