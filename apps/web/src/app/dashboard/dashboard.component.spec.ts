@@ -8,14 +8,18 @@ import { MarketSelectionService } from '../market-selection.service';
 describe('DashboardComponent', () => {
   beforeEach(() => {
     localStorage.setItem('tbot.marketType', 'SPOT');
+    localStorage.removeItem('okx-dashboard-manual-scanner-open');
     localStorage.removeItem('okx-dashboard-activity-open');
     localStorage.removeItem('okx-dashboard-alerts-open');
+    localStorage.removeItem('okx-dashboard-auto-scan-interval');
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    localStorage.removeItem('okx-dashboard-manual-scanner-open');
     localStorage.removeItem('okx-dashboard-activity-open');
     localStorage.removeItem('okx-dashboard-alerts-open');
+    localStorage.removeItem('okx-dashboard-auto-scan-interval');
   });
 
   it('renders asynchronous scanner responses without a user event', async () => {
@@ -66,7 +70,7 @@ describe('DashboardComponent', () => {
     http.verify();
   });
 
-  it('does not claim the scanner is running when disconnected', async () => {
+  it('does not claim the scanner is running when disconnected and starts fallback market scanning', async () => {
     await TestBed.configureTestingModule({
       imports: [DashboardComponent],
       providers: [provideHttpClient(), provideHttpClientTesting()],
@@ -80,11 +84,38 @@ describe('DashboardComponent', () => {
       counters: { wsStatus: 'DISCONNECTED', receivedTrades: 0, activeInstruments: 0, pumpAlerts: 0, dumpAlerts: 0 },
       events: [],
     } });
+    http.expectOne((request) => request.url === '/api/manualOkxScan' && request.body.marketType === 'SPOT' && request.body.offset === 0 && request.body.limit === 25).flush({
+      scanTimestamp: '2026-12-30T00:00:00.000Z',
+      marketType: 'SPOT',
+      scannedInstruments: 0,
+      totalInstruments: 0,
+      universeVersion: 'fallback',
+      offset: 0,
+      nextOffset: null,
+      batchComplete: true,
+      signals: [],
+      skippedInstruments: [],
+      errors: [],
+    });
+    http.expectOne((request) => request.url === '/api/manualOkxScan' && request.body.marketType === 'UM_XPERP' && request.body.offset === 0 && request.body.limit === 25).flush({
+      scanTimestamp: '2026-12-30T00:00:00.000Z',
+      marketType: 'UM_XPERP',
+      scannedInstruments: 0,
+      totalInstruments: 0,
+      universeVersion: 'fallback',
+      offset: 0,
+      nextOffset: null,
+      batchComplete: true,
+      signals: [],
+      skippedInstruments: [],
+      errors: [],
+    });
     await fixture.whenStable();
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(text).toContain('Scanner connection or trade feed not confirmed');
     expect(text).not.toContain('scanner receiving trades');
     expect(text).toContain('Detection criteria unavailable');
+    expect(fixture.componentInstance.autoScanRunning).toBe(true);
     fixture.destroy();
     http.verify();
   });
@@ -144,7 +175,11 @@ describe('DashboardComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     const first = TestBed.createComponent(DashboardComponent);
     first.detectChanges();
+    const manualPanel = first.nativeElement.querySelector('details.manual-scanner-panel') as HTMLDetailsElement;
     const panels = first.nativeElement.querySelectorAll('details.dashboard-panel:not(.manual-scanner-panel)') as NodeListOf<HTMLDetailsElement>;
+    manualPanel.open = false;
+    manualPanel.dispatchEvent(new Event('toggle'));
+    expect(localStorage.getItem('okx-dashboard-manual-scanner-open')).toBe('false');
     panels[0].open = false;
     panels[0].dispatchEvent(new Event('toggle'));
     expect(localStorage.getItem('okx-dashboard-activity-open')).toBe('false');
@@ -154,7 +189,9 @@ describe('DashboardComponent', () => {
 
     const restored = TestBed.createComponent(DashboardComponent);
     restored.detectChanges();
+    const restoredManualPanel = restored.nativeElement.querySelector('details.manual-scanner-panel') as HTMLDetailsElement;
     const restoredPanels = restored.nativeElement.querySelectorAll('details.dashboard-panel:not(.manual-scanner-panel)') as NodeListOf<HTMLDetailsElement>;
+    expect(restoredManualPanel.open).toBe(false);
     expect(restoredPanels[0].open).toBe(false);
     expect(restoredPanels[1].open).toBe(true);
     restoredPanels[1].open = false;
@@ -177,7 +214,9 @@ describe('DashboardComponent', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent(DashboardComponent);
     fixture.detectChanges();
+    const manualPanel = fixture.nativeElement.querySelector('details.manual-scanner-panel') as HTMLDetailsElement;
     const panels = fixture.nativeElement.querySelectorAll('details.dashboard-panel:not(.manual-scanner-panel)') as NodeListOf<HTMLDetailsElement>;
+    expect(manualPanel.open).toBe(true);
     expect(panels[0].open).toBe(true);
     panels[0].open = false;
     expect(() => panels[0].dispatchEvent(new Event('toggle'))).not.toThrow();
@@ -185,6 +224,25 @@ describe('DashboardComponent', () => {
     fixture.destroy();
     const http = TestBed.inject(HttpTestingController);
     http.match(() => true).filter((request) => !request.cancelled).forEach((request) => request.flush({}));
+    http.verify();
+  });
+
+  it('persists automatic scan interval in local storage and restores it', async () => {
+    localStorage.setItem('okx-dashboard-auto-scan-interval', '60');
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+    http.expectOne('/api/health').flush({ status: 'ok' });
+    http.expectOne((request) => request.url === '/api/okx/signals').flush({ data: [] });
+    http.expectOne((request) => request.url === '/api/okx/activity').flush({ data: { events: [], counters: { wsStatus: 'CONNECTED', receivedTrades: 0, activeInstruments: 0, pumpAlerts: 0, dumpAlerts: 0 } } });
+    expect(fixture.componentInstance.autoScanIntervalSeconds).toBe(60);
+    fixture.componentInstance.setAutoScanInterval(30);
+    expect(localStorage.getItem('okx-dashboard-auto-scan-interval')).toBe('30');
+    fixture.destroy();
     http.verify();
   });
 

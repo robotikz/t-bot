@@ -128,7 +128,7 @@ interface OkxActivityPayload {
       <h1>Market Signals</h1>
       <p>Backend status: {{ backendStatus }}</p>
 
-      <details class="dashboard-panel manual-scanner-panel">
+      <details class="dashboard-panel manual-scanner-panel" #manualScannerPanel [open]="manualScannerPanelOpen" (toggle)="savePanelState('manual-scanner', manualScannerPanel.open)">
         <summary><h2>Manual OKX Scanner</h2></summary>
         <div class="panel-content manual-scanner-content">
           <div class="auto-scan-controls" aria-label="Automatic PUMP and DUMP scanning controls">
@@ -627,12 +627,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
   manualScanTimestamp = '';
   manualScanError = '';
   manualScanResult: ManualOkxScanResult | null = null;
-  autoScanIntervalSeconds: 30 | 60 = 30;
+  autoScanIntervalSeconds: 30 | 60 = this.readAutoScanInterval();
   autoScanRunning = false;
   autoScanStatus = 'Stopped';
   autoScanLastCompletedAt = '';
   autoScanCountdownSeconds = 0;
   autoScrollPaused = false;
+  manualScannerPanelOpen = this.readPanelState('manual-scanner');
   activityPanelOpen = this.readPanelState('activity');
   alertsPanelOpen = this.readPanelState('alerts');
   private signalsSubscription?: Subscription;
@@ -765,9 +766,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
         const payload = this.unwrapData<OkxActivityPayload | ApiEnvelope<OkxActivityPayload>>(response);
         const data = payload && 'events' in payload ? payload : payload && 'data' in payload ? payload.data : null;
         this.liveActivityEvents = Array.isArray(data?.events) ? data.events : [];
+        const reportedWsStatus = data?.counters?.wsStatus;
         this.activityCounters = data?.counters ?? this.activityCounters;
         this.detectionConfig = data?.detection ?? null;
         this.activityError = false;
+        this.autoStartManualScannerFallback(reportedWsStatus);
         this.changeDetector.markForCheck();
         this.scrollActivityToBottom();
       });
@@ -892,6 +895,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   setAutoScanInterval(seconds: number): void {
     if (seconds !== 30 && seconds !== 60) return;
     this.autoScanIntervalSeconds = seconds;
+    this.saveAutoScanInterval(seconds);
     if (this.autoScanRunning && this.autoScanStatus === 'Waiting') {
       this.autoScanDeadline = this.autoScanWaitStartedAt + seconds * 1000;
     }
@@ -1048,8 +1052,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.autoScrollPaused = !this.autoScrollPaused;
   }
 
-  savePanelState(panel: 'activity' | 'alerts', open: boolean): void {
-    if (panel === 'activity') this.activityPanelOpen = open;
+  savePanelState(panel: 'manual-scanner' | 'activity' | 'alerts', open: boolean): void {
+    if (panel === 'manual-scanner') this.manualScannerPanelOpen = open;
+    else if (panel === 'activity') this.activityPanelOpen = open;
     else this.alertsPanelOpen = open;
     try {
       localStorage.setItem(`okx-dashboard-${panel}-open`, String(open));
@@ -1058,12 +1063,33 @@ export class DashboardComponent implements OnInit, OnDestroy {
     }
   }
 
-  private readPanelState(panel: 'activity' | 'alerts'): boolean {
+  private readPanelState(panel: 'manual-scanner' | 'activity' | 'alerts'): boolean {
     try {
       return localStorage.getItem(`okx-dashboard-${panel}-open`) !== 'false';
     } catch {
       return true;
     }
+  }
+
+  private readAutoScanInterval(): 30 | 60 {
+    try {
+      return localStorage.getItem('okx-dashboard-auto-scan-interval') === '60' ? 60 : 30;
+    } catch {
+      return 30;
+    }
+  }
+
+  private saveAutoScanInterval(seconds: 30 | 60): void {
+    try {
+      localStorage.setItem('okx-dashboard-auto-scan-interval', String(seconds));
+    } catch {
+      // Automatic scanner still works even if browser storage is unavailable.
+    }
+  }
+
+  private autoStartManualScannerFallback(reportedWsStatus: OkxActivityCounters['wsStatus'] | undefined): void {
+    if ((reportedWsStatus !== 'DISCONNECTED' && reportedWsStatus !== 'ERROR') || this.autoScanRunning || this.manualScanLoading || this.componentDestroyed) return;
+    this.startAutomaticScan();
   }
 
   eventIcon(type: ActivityType): string {
