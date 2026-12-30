@@ -4,6 +4,7 @@ import { Subject, of, throwError } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScannerComponent } from './scanner.component';
 import { ScannerService, SpotGridOpportunity, SpotGridResult } from './scanner.service';
+import { MarketSelectionService } from '../market-selection.service';
 
 const STORAGE_KEY = 'spot-grid-ui-settings:v1';
 
@@ -343,6 +344,40 @@ describe('spot grid scanner', () => {
     fixture.detectChanges();
     expect(c.opportunities.map((x) => x.symbol)).toEqual(['NEW-USDC']);
     expect(c.selectedDuration).toBe('24h');
+    fixture.destroy();
+  });
+
+  it('does not call spot-grid endpoint in UM_XPERP mode and shows unavailable message', () => {
+    localStorage.setItem('tbot.marketType', 'UM_XPERP');
+    const fixture = TestBed.createComponent(ScannerComponent);
+    fixture.detectChanges();
+
+    expect(api.getSpotGridOpportunities).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.state).toBe('unsupported');
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Scanner unavailable for USD UM X-Perps');
+    expect(text).toContain('workflow is not yet available');
+    fixture.destroy();
+  });
+
+  it('switches between UM_XPERP and SPOT predictably without mixing spot results into UM_XPERP mode', () => {
+    localStorage.setItem('tbot.marketType', 'UM_XPERP');
+    const fixture = TestBed.createComponent(ScannerComponent);
+    const market = TestBed.inject(MarketSelectionService);
+    fixture.detectChanges();
+
+    expect(api.getSpotGridOpportunities).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.state).toBe('unsupported');
+
+    market.setMarketType('SPOT');
+    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 25000, limit: 100, duration: '12h' });
+    expect(fixture.componentInstance.state).toBe('success');
+    expect(fixture.componentInstance.opportunities.length).toBeGreaterThan(0);
+
+    market.setMarketType('UM_XPERP');
+    expect(fixture.componentInstance.state).toBe('unsupported');
+    expect(fixture.componentInstance.opportunities).toEqual([]);
+    expect(fixture.componentInstance.generatedAt).toBeNull();
     fixture.destroy();
   });
 });

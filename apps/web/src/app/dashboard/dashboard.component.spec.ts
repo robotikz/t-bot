@@ -342,7 +342,7 @@ describe('DashboardComponent', () => {
       expect(fixture.componentInstance.manualScanResult?.skippedInstruments).toEqual([{ instrument: 'SKIP', reason: 'short history' }]);
       expect(fixture.componentInstance.manualScanResult?.errors).toEqual([{ scope: 'instrument', instrument: 'ERR', message: 'failed' }]);
       expect(fixture.nativeElement.textContent).toContain('Instruments checked: 52');
-      expect(fixture.nativeElement.textContent).toContain('Signals: 3');
+      expect(fixture.nativeElement.textContent).toContain('Signals: 1 (selected market)');
       expect(fixture.nativeElement.textContent).toContain('Skipped: 1');
       expect(fixture.nativeElement.textContent).toContain('SKIP: short history');
       expect(fixture.nativeElement.textContent).toContain('Errors: 1');
@@ -408,6 +408,44 @@ describe('DashboardComponent', () => {
       expect(fixture.nativeElement.textContent).toContain('Live feed remains active');
       expect(fixture.nativeElement.textContent).toContain('SPOT ·');
       expect(fixture.nativeElement.textContent).toContain('DUMP · -1.25%');
+    });
+
+    it('shows only SPOT manual signals in SPOT mode and keeps UM_XPERP signals isolated', () => {
+      fixture.componentInstance.runManualScan();
+      request('SPOT', 0).flush(batch('SPOT', 0, 1, 1, { signals: [signal('SPOT-ONLY', 'SPOT', 1.1)] }));
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 1, 1, { signals: [signal('PERP-ONLY', 'UM_XPERP', -2.2)] }));
+      fixture.detectChanges();
+
+      const text = fixture.nativeElement.textContent ?? '';
+      expect(text).toContain('SPOT-ONLY');
+      expect(text).not.toContain('PERP-ONLY');
+      expect(fixture.componentInstance.pumpDumpAlerts.every((alert) => alert.marketType === 'SPOT')).toBe(true);
+      expect(fixture.componentInstance.activityEvents
+        .filter((event) => event.source === 'Manual Scanner')
+        .every((event) => event.marketType === 'SPOT')).toBe(true);
+    });
+
+    it('shows only UM_XPERP manual signals after switching market and prevents stale SPOT manual alerts', () => {
+      const market = TestBed.inject(MarketSelectionService);
+      fixture.componentInstance.runManualScan();
+      request('SPOT', 0).flush(batch('SPOT', 0, 1, 1, { signals: [signal('SPOT-A', 'SPOT', 0.9)] }));
+      request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 1, 1, { signals: [signal('PERP-A', 'UM_XPERP', -1.4)] }));
+      fixture.detectChanges();
+
+      market.setMarketType('UM_XPERP');
+      const oldSignals = http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'UM_XPERP');
+      const oldActivity = http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'UM_XPERP');
+      oldSignals.flush({ data: [] });
+      oldActivity.flush({ data: { events: [], counters: { wsStatus: 'CONNECTED', receivedTrades: 0, activeInstruments: 0, pumpAlerts: 0, dumpAlerts: 0 } } });
+      fixture.detectChanges();
+
+      const text = fixture.nativeElement.textContent ?? '';
+      expect(text).toContain('PERP-A');
+      expect(text).not.toContain('SPOT-A');
+      expect(fixture.componentInstance.pumpDumpAlerts.every((alert) => alert.marketType === 'UM_XPERP')).toBe(true);
+      expect(fixture.componentInstance.activityEvents
+        .filter((event) => event.source === 'Manual Scanner')
+        .every((event) => event.marketType === 'UM_XPERP')).toBe(true);
     });
 
     it('rejects invalid configured batch sizes without sending a request', () => {

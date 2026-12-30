@@ -165,7 +165,7 @@ interface OkxActivityPayload {
             Instruments checked: {{ manualScanResult.instrumentsChecked }}
             ({{ manualScanResult.instrumentsDiscovered.spotUsdc }} Spot USDC,
             {{ manualScanResult.instrumentsDiscovered.usdUmXperp }} USD UM X-Perps) ·
-            Signals: {{ manualScanResult.signals.length }} ·
+            Signals: {{ manualSignalsForSelectedMarket.length }} (selected market) ·
             Skipped: {{ manualScanResult.skippedInstruments.length }} ·
             Errors: {{ manualScanResult.errors.length }}
           </p>
@@ -177,7 +177,7 @@ interface OkxActivityPayload {
             <summary>Skipped instruments and reasons</summary>
             <p *ngFor="let issue of manualScanResult?.skippedInstruments">{{ issue.instrument }}: {{ issue.reason }}</p>
           </details>
-          <div *ngIf="manualScanResult?.signals?.length" class="table-wrap" role="region" aria-label="Manual scan signals table, horizontally scrollable" tabindex="0">
+          <div *ngIf="manualSignalsForSelectedMarket.length" class="table-wrap" role="region" aria-label="Manual scan signals table, horizontally scrollable" tabindex="0">
             <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
             <table aria-label="Manual OKX scan signals">
               <thead><tr>
@@ -185,7 +185,7 @@ interface OkxActivityPayload {
                 <th>Volume Ratio</th><th>Turnover</th><th>Timestamp</th>
               </tr></thead>
               <tbody>
-                <tr *ngFor="let signal of manualScanResult?.signals">
+                <tr *ngFor="let signal of manualSignalsForSelectedMarket">
                   <td>{{ signal.instrument }}</td>
                   <td>{{ signal.marketType }}</td>
                   <td>{{ signal.direction }}</td>
@@ -197,7 +197,7 @@ interface OkxActivityPayload {
               </tbody>
             </table>
           </div>
-          <p *ngIf="manualScanResult && manualScanResult.signals.length === 0 && !manualScanLoading">No momentum signals detected in the completed candles.</p>
+          <p *ngIf="manualScanResult && manualSignalsForSelectedMarket.length === 0 && !manualScanLoading">No momentum signals detected in the completed candles for {{ selectedMarketType }}.</p>
         </div>
       </details>
 
@@ -648,12 +648,21 @@ export class DashboardComponent implements OnInit, OnDestroy {
   private componentDestroyed = false;
   private readonly manualScanMaxRetries = 2;
   private readonly signalModeSelection = new BehaviorSubject<SignalMode>('PUMP_DUMP');
-  private manualScannerSignals: ManualOkxSignal[] = [];
-  private readonly manualSignalIdentities = new Set<string>();
+  private readonly manualScannerSignalsByMarket: Record<MarketType, ManualOkxSignal[]> = { SPOT: [], UM_XPERP: [] };
+  private readonly manualSignalIdentitiesByMarket: Record<MarketType, Set<string>> = {
+    SPOT: new Set<string>(),
+    UM_XPERP: new Set<string>(),
+  };
 
   get signalMode(): SignalMode { return this.signalModeSelection.value; }
+  get selectedMarketType(): MarketType { return this.marketSelection.marketType; }
+  get manualSignalsForSelectedMarket(): ManualOkxSignal[] {
+    const cached = this.manualScannerSignalsByMarket[this.selectedMarketType] ?? [];
+    if (cached.length > 0 || !this.manualScanResult) return cached;
+    return this.manualScanResult.signals.filter((signal) => signal.marketType === this.selectedMarketType);
+  }
   get activityEvents(): OkxActivityEvent[] {
-    return [...this.liveActivityEvents, ...this.manualScannerSignals.map((signal) => this.toManualActivityEvent(signal))];
+    return [...this.liveActivityEvents, ...this.manualSignalsForSelectedMarket.map((signal) => this.toManualActivityEvent(signal))];
   }
   get pumpDumpAlerts(): DashboardPumpDumpAlert[] {
     const live = this.signals.map((signal) => ({
@@ -661,7 +670,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
       source: 'Live Scanner' as const,
       timestampDisplay: this.formatTimestamp(signal.timestamp),
     }));
-    const manual = this.manualScannerSignals.map((signal) => ({
+    const manual = this.manualSignalsForSelectedMarket.map((signal) => ({
       type: signal.direction,
       instrument: signal.instrument,
       timestamp: Date.parse(signal.timestamp),
@@ -971,11 +980,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   private integrateManualScannerSignals(signals: ManualOkxSignal[]): void {
     for (const signal of signals) {
+      const market = signal.marketType;
       const candleTimestamp = this.normalizeCandleTimestamp(signal.timestamp);
       const identity = `${signal.instrument.trim().toUpperCase()}|${signal.direction}|${candleTimestamp}`;
-      if (this.manualSignalIdentities.has(identity)) continue;
-      this.manualSignalIdentities.add(identity);
-      this.manualScannerSignals.push({ ...signal, timestamp: candleTimestamp });
+      const identities = this.manualSignalIdentitiesByMarket[market];
+      if (identities.has(identity)) continue;
+      identities.add(identity);
+      this.manualScannerSignalsByMarket[market].push({ ...signal, timestamp: candleTimestamp });
     }
     this.changeDetector.markForCheck();
   }
