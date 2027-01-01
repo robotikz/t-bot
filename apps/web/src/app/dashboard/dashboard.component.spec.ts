@@ -71,6 +71,8 @@ describe('DashboardComponent', () => {
       { value: 'UM_XPERP', text: 'USD UM X-Perps' },
     ]);
     expect(Array.from(fixture.nativeElement.querySelectorAll('select[aria-label="Automatic scan interval"] option') as NodeListOf<HTMLOptionElement>, (option) => option.value)).toEqual(['30', '60']);
+    const intervalSelector = fixture.nativeElement.querySelector('select[aria-label="Automatic scan interval"]') as HTMLSelectElement;
+    expect(intervalSelector.value).toBe('30');
     expect(text).toContain('OKX Momentum Signals');
     const modeOptions = Array.from(fixture.nativeElement.querySelectorAll('select[aria-label="Signal mode"] option') as NodeListOf<HTMLOptionElement>);
     expect(modeOptions.map((option) => option.textContent?.trim())).toEqual(['Momentum Signals', 'Scalping Signals']);
@@ -348,8 +350,42 @@ describe('DashboardComponent', () => {
     expect(fixture.componentInstance.autoScanIntervalSeconds).toBe(60);
     fixture.componentInstance.setAutoScanInterval(30);
     expect(localStorage.getItem('okx-dashboard-auto-scan-interval')).toBe('30');
+
     fixture.destroy();
     http.verify();
+
+    const restored = TestBed.createComponent(DashboardComponent);
+    const restoredHttp = TestBed.inject(HttpTestingController);
+    restored.detectChanges();
+    restoredHttp.expectOne('/api/health').flush({ status: 'ok' });
+    restoredHttp.expectOne((request) => request.url === '/api/okx/signals').flush({ data: [] });
+    restoredHttp.expectOne((request) => request.url === '/api/okx/activity').flush({ data: { events: [], counters: { wsStatus: 'CONNECTED', receivedTrades: 0, activeInstruments: 0, pumpAlerts: 0, dumpAlerts: 0 } } });
+    completeInitialAutomaticScan(restoredHttp);
+    restored.componentInstance.stopAutomaticScan();
+    expect(restored.componentInstance.autoScanIntervalSeconds).toBe(30);
+    const selector = restored.nativeElement.querySelector('select[aria-label="Automatic scan interval"]') as HTMLSelectElement;
+    expect(selector.value).toBe('30');
+    restored.destroy();
+    restoredHttp.verify();
+  });
+
+  it('resets invalid or empty saved automatic scan interval to 30 seconds', async () => {
+    localStorage.setItem('okx-dashboard-auto-scan-interval', '');
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(DashboardComponent);
+    expect(fixture.componentInstance.autoScanIntervalSeconds).toBe(30);
+    expect(localStorage.getItem('okx-dashboard-auto-scan-interval')).toBe('30');
+    fixture.destroy();
+
+    localStorage.setItem('okx-dashboard-auto-scan-interval', '15');
+    const invalidFixture = TestBed.createComponent(DashboardComponent);
+    expect(invalidFixture.componentInstance.autoScanIntervalSeconds).toBe(30);
+    expect(localStorage.getItem('okx-dashboard-auto-scan-interval')).toBe('30');
+    invalidFixture.destroy();
   });
 
   it('switches signal and activity polling markets and ignores cancelled stale responses', async () => {

@@ -143,9 +143,9 @@ interface OkxActivityPayload {
         <div class="panel-content manual-scanner-content">
           <div class="auto-scan-controls" aria-label="Automatic PUMP and DUMP scanning controls">
             <label>Repeat after
-              <select class="mini-btn" aria-label="Automatic scan interval" [value]="autoScanIntervalSeconds" (change)="setAutoScanInterval(+$any($event.target).value)">
-                <option [value]="30">30 seconds</option>
-                <option [value]="60">60 seconds</option>
+              <select class="mini-btn" aria-label="Automatic scan interval" [value]="autoScanIntervalSeconds.toString()" (change)="setAutoScanInterval(+$any($event.target).value)">
+                <option value="30">30 seconds</option>
+                <option value="60">60 seconds</option>
               </select>
             </label>
             <button type="button" class="mini-btn" [disabled]="autoScanRunning || manualScanLoading" (click)="startAutomaticScan()">Start</button>
@@ -1205,7 +1205,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   private readAutoScanInterval(): 30 | 60 {
     try {
-      return localStorage.getItem('okx-dashboard-auto-scan-interval') === '60' ? 60 : 30;
+      const saved = localStorage.getItem('okx-dashboard-auto-scan-interval');
+      if (saved === '60') return 60;
+      if (saved === '30' || saved === null) return 30;
+      localStorage.setItem('okx-dashboard-auto-scan-interval', '30');
+      return 30;
     } catch {
       return 30;
     }
