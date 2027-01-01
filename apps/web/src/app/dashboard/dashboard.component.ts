@@ -6,8 +6,10 @@ import { MarketSelectionService, MarketType } from '../market-selection.service'
 
 interface OkxSignal {
   type: 'PUMP' | 'DUMP';
+  status: 'WATCH' | 'CONFIRMED' | 'EXPIRED';
   instrument: string;
   timestamp: number;
+  expiresAt: number;
   turnover: number;
   volumeRatio: number;
   priceChangePercent: number;
@@ -17,6 +19,7 @@ interface OkxSignal {
 
 interface DashboardPumpDumpAlert {
   type: 'PUMP' | 'DUMP';
+  status: 'WATCH' | 'CONFIRMED' | 'EXPIRED';
   instrument: string;
   timestamp: number;
   timestampDisplay: string;
@@ -29,6 +32,7 @@ interface DashboardPumpDumpAlert {
 }
 
 type SignalMode = 'PUMP_DUMP' | 'SCALPING';
+type MomentumSignalStatusFilter = 'ACTIVE' | 'WATCH' | 'CONFIRMED' | 'EXPIRED' | 'ALL';
 
 interface ScalpingSignal {
   instrument: string;
@@ -266,6 +270,16 @@ interface OkxActivityPayload {
       </label>
 
       <ng-container *ngIf="signalMode === 'PUMP_DUMP'; else scalpingPanel">
+      <p class="signal-disclaimer">Statuses indicate scanner lifecycle only, not guaranteed trade entries.</p>
+      <label>Status
+        <select class="mini-btn" aria-label="Momentum signal status" [value]="momentumStatusFilter" (change)="setMomentumStatusFilter($any($event.target).value)">
+          <option value="ACTIVE">Active (WATCH + CONFIRMED)</option>
+          <option value="WATCH">WATCH</option>
+          <option value="CONFIRMED">CONFIRMED</option>
+          <option value="EXPIRED">EXPIRED</option>
+          <option value="ALL">All</option>
+        </select>
+      </label>
       <p *ngIf="signalsError" class="error">Failed to load OKX signals. Retrying…</p>
 
       <p *ngIf="!signalsError && pumpDumpAlerts.length === 0 && !activityError && activityCounters.wsStatus === 'CONNECTED' && activityCounters.receivedTrades > 0">No momentum signals detected — scanner receiving trades</p>
@@ -280,6 +294,7 @@ interface OkxActivityPayload {
               <th>Timestamp</th>
               <th>Instrument</th>
               <th>Type</th>
+              <th>Status</th>
               <th>Price Change %</th>
               <th>Volume Ratio</th>
               <th>Turnover</th>
@@ -292,6 +307,7 @@ interface OkxActivityPayload {
               <td>{{ signal.timestampDisplay }}</td>
               <td>{{ signal.instrument }}</td>
               <td>{{ signal.type }}</td>
+              <td><span class="signal-status" [ngClass]="statusClass(signal.status)">{{ signal.status }}</span></td>
               <td>{{ formatNumber(signal.priceChangePercent, 2) }}</td>
               <td>{{ formatNumber(signal.volumeRatio, 2) }}</td>
               <td>{{ formatNumber(signal.turnover, 2) }}</td>
@@ -440,6 +456,28 @@ interface OkxActivityPayload {
 
       .error {
         color: var(--app-error);
+      }
+
+      .signal-disclaimer {
+        margin-top: 0.6rem;
+        color: var(--app-muted);
+        font-size: 0.9rem;
+      }
+
+      .signal-status {
+        font-weight: 700;
+      }
+
+      .signal-status-watch {
+        color: #b48b00;
+      }
+
+      .signal-status-confirmed {
+        color: #1d8f3a;
+      }
+
+      .signal-status-expired {
+        color: #6b7280;
       }
 
       .table-wrap {
@@ -662,6 +700,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   private componentDestroyed = false;
   private readonly manualScanMaxRetries = 2;
   private readonly signalModeSelection = new BehaviorSubject<SignalMode>('PUMP_DUMP');
+  private readonly momentumStatusFilterSelection = new BehaviorSubject<MomentumSignalStatusFilter>('ACTIVE');
   private readonly manualScannerSignalsByMarket: Record<MarketType, ManualOkxSignal[]> = { SPOT: [], UM_XPERP: [] };
   private readonly manualSignalIdentitiesByMarket: Record<MarketType, Set<string>> = {
     SPOT: new Set<string>(),
@@ -669,6 +708,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   };
 
   get signalMode(): SignalMode { return this.signalModeSelection.value; }
+  get momentumStatusFilter(): MomentumSignalStatusFilter { return this.momentumStatusFilterSelection.value; }
   get selectedMarketType(): MarketType { return this.marketSelection.marketType; }
   get manualSignalsForSelectedMarket(): ManualOkxSignal[] {
     const cached = this.manualScannerSignalsByMarket[this.selectedMarketType] ?? [];
@@ -686,6 +726,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
     }));
     const manual = this.manualSignalsForSelectedMarket.map((signal) => ({
       type: signal.direction,
+      status: 'CONFIRMED' as const,
       instrument: signal.instrument,
       timestamp: Date.parse(signal.timestamp),
       timestampDisplay: signal.timestamp,
@@ -696,7 +737,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
       marketType: signal.marketType,
       source: 'Manual Scanner' as const,
     }));
-    return [...live, ...manual].sort((a, b) => b.timestamp - a.timestamp);
+    return [...live, ...manual]
+      .filter((signal) => this.matchesMomentumStatusFilter(signal.status, signal.source))
+      .sort((a, b) => b.timestamp - a.timestamp);
   }
   get hasEstimatedTurnover(): boolean { return this.scalpingSignals.some((signal) => signal.turnoverEstimated === true); }
   get manualScanPercent(): number {
@@ -709,6 +752,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   setSignalMode(mode: string): void {
     if ((mode === 'PUMP_DUMP' || mode === 'SCALPING') && mode !== this.signalMode) this.signalModeSelection.next(mode);
+  }
+
+  setMomentumStatusFilter(filter: string): void {
+    if (filter !== 'ACTIVE' && filter !== 'WATCH' && filter !== 'CONFIRMED' && filter !== 'EXPIRED' && filter !== 'ALL') return;
+    this.momentumStatusFilterSelection.next(filter);
   }
 
   constructor(private readonly http: HttpClient, private readonly changeDetector: ChangeDetectorRef, private readonly marketSelection: MarketSelectionService) {}
@@ -727,14 +775,18 @@ export class DashboardComponent implements OnInit, OnDestroy {
         },
       });
 
-    this.signalsSubscription = combineLatest([this.marketSelection.marketType$, this.signalModeSelection])
-      .pipe(switchMap(([marketType, mode]) => {
+    this.signalsSubscription = combineLatest([this.marketSelection.marketType$, this.signalModeSelection, this.momentumStatusFilterSelection])
+      .pipe(switchMap(([marketType, mode, momentumStatusFilter]) => {
         this.signals = [];
         this.scalpingSignals = [];
         this.signalsError = false;
         this.signalsLoading = mode === 'SCALPING';
         this.changeDetector.markForCheck();
-        const params = new HttpParams().set('marketType', marketType);
+        let params = new HttpParams().set('marketType', marketType);
+        if (mode === 'PUMP_DUMP') {
+          const status = momentumStatusFilter === 'ACTIVE' ? undefined : momentumStatusFilter;
+          if (status) params = params.set('status', status);
+        }
         const url = mode === 'SCALPING' ? '/api/okx/scalping-signals' : '/api/okx/signals';
         return interval(2000).pipe(
           startWith(0),
@@ -754,7 +806,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
         const payload = this.unwrapData<(OkxSignal | ScalpingSignal)[] | ApiEnvelope<(OkxSignal | ScalpingSignal)[]>>(response);
         const list = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
         if (mode === 'SCALPING') this.scalpingSignals = (list as ScalpingSignal[]).filter((signal) => signal.marketType === marketType);
-        else this.signals = (list as OkxSignal[]).filter((signal) => signal.marketType === marketType);
+        else this.signals = (list as OkxSignal[])
+          .filter((signal) => signal.marketType === marketType)
+          .map((signal) => ({
+            ...signal,
+            status: signal.status ?? 'CONFIRMED',
+            expiresAt: Number.isFinite(signal.expiresAt) ? signal.expiresAt : signal.timestamp + 60_000,
+          }));
         this.signalsError = false;
         this.signalsLoading = false;
         this.changeDetector.markForCheck();
@@ -1121,6 +1179,12 @@ export class DashboardComponent implements OnInit, OnDestroy {
     return `event-${type.toLowerCase().replace('_', '-')}`;
   }
 
+  statusClass(status: DashboardPumpDumpAlert['status']): string {
+    if (status === 'WATCH') return 'signal-status-watch';
+    if (status === 'CONFIRMED') return 'signal-status-confirmed';
+    return 'signal-status-expired';
+  }
+
   formatTimestamp(timestamp: number): string {
     if (!Number.isFinite(timestamp)) return '-';
     return new Date(timestamp).toISOString();
@@ -1156,5 +1220,12 @@ export class DashboardComponent implements OnInit, OnDestroy {
     setTimeout(() => {
       node.scrollTop = node.scrollHeight;
     }, 0);
+  }
+
+  private matchesMomentumStatusFilter(status: DashboardPumpDumpAlert['status'], source: DashboardPumpDumpAlert['source']): boolean {
+    if (this.momentumStatusFilter === 'ALL') return true;
+    if (this.momentumStatusFilter === 'ACTIVE') return status === 'WATCH' || status === 'CONFIRMED';
+    if (source === 'Manual Scanner' && this.momentumStatusFilter === 'EXPIRED') return false;
+    return status === this.momentumStatusFilter;
   }
 }

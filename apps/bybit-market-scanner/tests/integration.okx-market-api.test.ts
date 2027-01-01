@@ -82,6 +82,11 @@ describe('OKX market API routes', () => {
     expect(invalidSignalMarket.statusCode).toBe(400);
     const defaultSignals = await app.inject({ method: 'GET', url: '/api/okx/signals' });
     expect(defaultSignals.statusCode).toBe(200);
+    const invalidSignalStatus = await app.inject({ method: 'GET', url: '/api/okx/signals?status=READY' });
+    expect(invalidSignalStatus.statusCode).toBe(400);
+    const watchSignals = await app.inject({ method: 'GET', url: '/api/okx/signals?marketType=SPOT&status=WATCH' });
+    expect(watchSignals.statusCode).toBe(200);
+    expect(Array.isArray(watchSignals.json().data)).toBe(true);
     const spotSignals = await app.inject({ method: 'GET', url: '/api/okx/signals?marketType=SPOT' });
     const perpSignals = await app.inject({ method: 'GET', url: '/api/okx/signals?marketType=UM_XPERP' });
     expect(spotSignals.statusCode).toBe(200);

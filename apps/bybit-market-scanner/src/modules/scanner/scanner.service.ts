@@ -89,6 +89,10 @@ export class ScannerService {
     return this.signalMonitor.getSignals(marketType);
   }
 
+  getSignalsByStatus(marketType: 'SPOT' | 'UM_XPERP', status?: 'WATCH' | 'CONFIRMED' | 'EXPIRED' | 'ALL'): OkxDetectedSignal[] {
+    return this.signalMonitor.getSignals(marketType, status);
+  }
+
   getScalpingSignals(marketType: 'SPOT' | 'UM_XPERP'): ScalpingSignal[] {
     return this.signalMonitor.getScalpingSignals(marketType);
   }

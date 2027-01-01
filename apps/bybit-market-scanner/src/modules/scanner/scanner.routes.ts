@@ -16,6 +16,12 @@ function parseOkxMarketType(input: string | undefined): 'SPOT' | 'UM_XPERP' {
   throw new ValidationError('INVALID_MARKET_TYPE', 'OKX signals require marketType=SPOT or UM_XPERP');
 }
 
+function parseOkxSignalStatus(input: string | undefined): 'WATCH' | 'CONFIRMED' | 'EXPIRED' | 'ALL' | undefined {
+  if (!input) return undefined;
+  if (input === 'WATCH' || input === 'CONFIRMED' || input === 'EXPIRED' || input === 'ALL') return input;
+  throw new ValidationError('INVALID_SIGNAL_STATUS', 'OKX signals require status=WATCH|CONFIRMED|EXPIRED|ALL');
+}
+
 function parseTimeframe(input: string | undefined, fallback: Timeframe): Timeframe {
   if (!input) return fallback;
   if (input === '1h' || input === '5m' || input === '15m' || input === '4h') return input;
@@ -24,9 +30,10 @@ function parseTimeframe(input: string | undefined, fallback: Timeframe): Timefra
 
 export function registerScannerRoutes(app: FastifyInstance, scannerService: ScannerService): void {
   app.get('/api/okx/signals', async (request) => {
-    const query = request.query as { marketType?: string };
+    const query = request.query as { marketType?: string; status?: string };
     const marketType = parseOkxMarketType(query.marketType);
-    const data = scannerService.getSignals(marketType);
+    const status = parseOkxSignalStatus(query.status);
+    const data = scannerService.getSignalsByStatus(marketType, status);
     return { count: data.length, data };
   });
 

@@ -4,7 +4,7 @@ import { OkxPocService } from '../src/modules/okx/okx-poc.service.js';
 import { ScannerService } from '../src/modules/scanner/scanner.service.js';
 import type { OkxTrade } from '../src/modules/okx/okx.types.js';
 
-const BASE = 1_700_000_000_000;
+const BASE = Date.now();
 
 function makeTrade(timestamp: number, price: number, size: number, marketType: 'SPOT' | 'UM_XPERP'): OkxTrade {
   return {
@@ -20,6 +20,46 @@ function makeTrade(timestamp: number, price: number, size: number, marketType: '
 
 describe('ScannerService OKX detector integration', () => {
   afterEach(() => vi.useRealTimers());
+
+  it('applies WATCH → CONFIRMED → EXPIRED lifecycle using existing detector confirmations', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(BASE));
+
+    const monitor = new OkxPocService();
+    const scanner = new ScannerService({} as never, {} as never, loadConfig(), monitor);
+
+    for (let bucket = 0; bucket < 20; bucket++) {
+      for (let i = 0; i < 5; i++) {
+        scanner.processSignalTrade(makeTrade(BASE + bucket * 5_000 + 100 + i * 50, 100, 2, 'SPOT'));
+      }
+    }
+
+    const firstSpike = BASE + 100_000;
+    for (let i = 0; i < 4; i++) {
+      scanner.processSignalTrade(makeTrade(firstSpike + i * 100, 100, 20, 'SPOT'));
+    }
+    scanner.processSignalTrade(makeTrade(firstSpike + 400, 100.6, 20, 'SPOT'));
+
+    const first = scanner.getSignals('SPOT');
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ marketType: 'SPOT', type: 'PUMP', status: 'WATCH' });
+    expect(scanner.getSignalsByStatus('SPOT', 'WATCH')).toHaveLength(1);
+    expect(scanner.getSignalsByStatus('SPOT', 'CONFIRMED')).toHaveLength(0);
+
+    const confirmationTradeTs = firstSpike + 1_000;
+    scanner.processSignalTrade(makeTrade(confirmationTradeTs, 101, 2, 'SPOT'));
+
+    const confirmed = scanner.getSignals('SPOT');
+    expect(confirmed).toHaveLength(1);
+    expect(confirmed[0]).toMatchObject({ marketType: 'SPOT', type: 'PUMP', status: 'CONFIRMED' });
+    expect(scanner.getSignalsByStatus('SPOT', 'WATCH')).toHaveLength(0);
+    expect(scanner.getSignalsByStatus('SPOT', 'CONFIRMED')).toHaveLength(1);
+
+    vi.setSystemTime(new Date(confirmationTradeTs + 200_000));
+    expect(scanner.getSignals('SPOT')).toHaveLength(0);
+    expect(scanner.getSignalsByStatus('SPOT', 'EXPIRED')).toHaveLength(1);
+    expect(scanner.getSignalsByStatus('UM_XPERP', 'EXPIRED')).toHaveLength(0);
+  });
 
   it('ingests market-tagged trades through ScannerService and exposes isolated PUMP signals', () => {
     const monitor = new OkxPocService();
@@ -38,7 +78,7 @@ describe('ScannerService OKX detector integration', () => {
     const emitted = scanner.processSignalTrade(makeTrade(spikeStart + 400, 100.6, 20, 'SPOT'));
 
     expect(emitted).toHaveLength(1);
-    expect(emitted[0]).toMatchObject({ marketType: 'SPOT', type: 'PUMP', instrument: 'BTC-USDC', windowSeconds: 5 });
+    expect(emitted[0]).toMatchObject({ marketType: 'SPOT', type: 'PUMP', status: 'WATCH', instrument: 'BTC-USDC', windowSeconds: 5 });
     expect(scanner.getSignals('SPOT')).toHaveLength(1);
     expect(scanner.getSignals('UM_XPERP')).toHaveLength(0);
     expect(scanner.getSignalActivity('SPOT')?.events.some((event) => event.type === 'SIGNAL')).toBe(true);

@@ -201,6 +201,49 @@ describe('DashboardComponent', () => {
     http.verify();
   });
 
+  it('renders momentum signal statuses and reloads by selected status filter', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+    http.expectOne('/api/health').flush({ status: 'ok' });
+    const activeSignals = http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'SPOT' && request.params.get('status') === null);
+    activeSignals.flush({ data: [
+      { type: 'PUMP', status: 'WATCH', instrument: 'BTC-USDC', timestamp: 1700000000000, expiresAt: 1700000060000, turnover: 1000, volumeRatio: 2, priceChangePercent: 1, windowSeconds: 5, marketType: 'SPOT' },
+      { type: 'DUMP', status: 'CONFIRMED', instrument: 'ETH-USDC', timestamp: 1700000001000, expiresAt: 1700000061000, turnover: 1200, volumeRatio: 2.2, priceChangePercent: -1.1, windowSeconds: 5, marketType: 'SPOT' },
+    ] });
+    http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'SPOT').flush({ data: {
+      counters: { wsStatus: 'CONNECTED', receivedTrades: 1, activeInstruments: 1, pumpAlerts: 1, dumpAlerts: 1 },
+      events: [],
+    } });
+    fixture.detectChanges();
+
+    const headers = Array.from(fixture.nativeElement.querySelectorAll('.alerts-panel thead th') as NodeListOf<HTMLTableCellElement>, (th) => th.textContent?.trim());
+    expect(headers).toContain('Status');
+    const statuses = Array.from(fixture.nativeElement.querySelectorAll('.alerts-panel tbody tr td:nth-child(5) .signal-status') as NodeListOf<HTMLElement>);
+    expect(statuses.map((cell) => cell.textContent?.trim())).toEqual(['CONFIRMED', 'WATCH']);
+    expect(statuses[0].className).toContain('signal-status-confirmed');
+    expect(statuses[1].className).toContain('signal-status-watch');
+
+    const filter = fixture.nativeElement.querySelector('select[aria-label="Momentum signal status"]') as HTMLSelectElement;
+    filter.value = 'EXPIRED';
+    filter.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+
+    http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'SPOT' && request.params.get('status') === 'EXPIRED').flush({ data: [
+      { type: 'PUMP', status: 'EXPIRED', instrument: 'SOL-USDC', timestamp: 1700000002000, expiresAt: 1700000003000, turnover: 800, volumeRatio: 1.8, priceChangePercent: 0.7, windowSeconds: 5, marketType: 'SPOT' },
+    ] });
+    fixture.detectChanges();
+    const expiredStatus = fixture.nativeElement.querySelector('.alerts-panel tbody tr td:nth-child(5) .signal-status') as HTMLElement;
+    expect(expiredStatus.textContent?.trim()).toBe('EXPIRED');
+    expect(expiredStatus.className).toContain('signal-status-expired');
+    fixture.destroy();
+    http.verify();
+  });
+
   it('restores each panel independently after recreation', async () => {
     await TestBed.configureTestingModule({
       imports: [DashboardComponent],
@@ -457,6 +500,7 @@ describe('DashboardComponent', () => {
     it('merges manual signals into activity and alerts without replacing live signals or duplicating candles', () => {
       const liveSignal = {
         type: 'PUMP' as const, instrument: 'LIVE-USDC', timestamp: Date.parse(timestamp), turnover: 500,
+        status: 'WATCH' as const, expiresAt: Date.parse(timestamp) + 60_000,
         volumeRatio: 1.8, priceChangePercent: 0.9, windowSeconds: 5, marketType: 'SPOT' as const,
       };
       fixture.componentInstance.signals = [liveSignal];

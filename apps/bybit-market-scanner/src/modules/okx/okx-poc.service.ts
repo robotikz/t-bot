@@ -19,8 +19,10 @@ function readNumberEnv(name: string, fallback: number): number {
 export interface OkxDetectedSignal {
   marketType: 'SPOT' | 'UM_XPERP';
   type: 'PUMP' | 'DUMP';
+  status: 'WATCH' | 'CONFIRMED' | 'EXPIRED';
   instrument: string;
   timestamp: number;
+  expiresAt: number;
   price: number;
   turnover: number;
   averageTurnover: number;
@@ -87,7 +89,9 @@ export class OkxSignalService {
     signalCooldownMs: this.detection.cooldownMs,
     inactiveEvictionMs: Math.max(180_000, Math.floor(readNumberEnv('OKX_POC_INACTIVE_EVICTION_MS', 900_000)))
   });
-  private readonly signals: OkxDetectedSignal[] = [];
+  private readonly signals = new Map<string, OkxDetectedSignal>();
+  private readonly expiredSignals: OkxDetectedSignal[] = [];
+  private readonly lastDetectedAtByKey = new Map<string, number>();
   private readonly activityEvents: OkxActivityEvent[] = [];
   private readonly notificationState = new Map<string, 'pending' | 'sent'>();
   private readonly lastFilterMessageAt = new Map<string, number>();
@@ -109,6 +113,8 @@ export class OkxSignalService {
   private wsStatus: 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'ERROR' = 'DISCONNECTED';
   private pumpAlerts = 0;
   private dumpAlerts = 0;
+
+  private readonly signalTtlMs = Math.max(this.detection.cooldownMs, this.detection.windowSeconds * 1_000);
 
   constructor(private readonly notifier?: TelegramNotifier, scalpingOptions: ScalpingOptions = loadScalpingOptions()) {
     this.scalping = new ScalpingDetector(scalpingOptions);
@@ -139,7 +145,9 @@ export class OkxSignalService {
   });
 
   processTrade(trade: OkxTrade): OkxDetectedSignal[] {
+      this.expireStaleSignals();
       const marketType = trade.marketType ?? 'SPOT';
+      this.promoteWatchSignals(marketType, trade.instId, Number(trade.ts), Number(trade.px));
       for (const signal of this.scalping.addTrade({ ...trade, marketType })) this.recordScalpingSignal(signal);
       this.tradedInstruments.add(trade.instId);
       this.tradedInstrumentsByMarket[marketType].add(trade.instId);
@@ -156,14 +164,30 @@ export class OkxSignalService {
       }
 
       this.detectorEmittedSignals += signals.length;
+      const now = Number(trade.ts);
+      const lifecycleSignals: OkxDetectedSignal[] = [];
+      const latestDetectionsByKey = new Map<string, number>();
 
       for (const signal of signals) {
         if (signal.marketType !== marketType) continue;
+        const oppositeKey = `${signal.marketType}:${signal.instId}:${signal.direction === 'PUMP' ? 'DUMP' : 'PUMP'}`;
+        const opposite = this.signals.get(oppositeKey);
+        if (opposite && opposite.status !== 'EXPIRED') {
+          this.expireSignal(opposite);
+          this.signals.delete(oppositeKey);
+        }
+
+        const key = `${signal.marketType}:${signal.instId}:${signal.direction}`;
+        const previousDetectedAt = this.lastDetectedAtByKey.get(key);
+        const confirmed = previousDetectedAt !== undefined && signal.detectedAt > previousDetectedAt;
+
         const detected: OkxDetectedSignal = {
           marketType: signal.marketType,
           type: signal.direction,
+          status: confirmed ? 'CONFIRMED' : 'WATCH',
           instrument: signal.instId,
           timestamp: signal.detectedAt,
+          expiresAt: signal.detectedAt + this.signalTtlMs,
           price: signal.price,
           turnover: signal.turnover,
           averageTurnover: signal.averageTurnover,
@@ -172,6 +196,7 @@ export class OkxSignalService {
           priceChangePercent: signal.priceChangePercent,
           windowSeconds: signal.windowSeconds
         };
+        latestDetectionsByKey.set(key, Math.max(latestDetectionsByKey.get(key) ?? 0, signal.detectedAt));
 
         if (detected.type === 'PUMP') {
           this.pumpAlerts += 1;
@@ -181,17 +206,15 @@ export class OkxSignalService {
           this.dumpAlertsByMarket[detected.marketType] += 1;
         }
 
-        this.signals.push(detected);
-        if (this.signals.length > 100) {
-          this.signals.splice(0, this.signals.length - 100);
-        }
+        this.signals.set(key, detected);
+        lifecycleSignals.push(detected);
 
         this.pushActivity({
           timestamp: detected.timestamp,
           type: 'SIGNAL',
           marketType: detected.marketType,
           instrument: detected.instrument,
-          message: `${detected.type} ${detected.instrument} Δ=${detected.priceChangePercent.toFixed(2)}% ratio=${detected.volumeRatio.toFixed(2)} turnover=${detected.turnover.toFixed(2)}`
+          message: `${detected.status} ${detected.type} ${detected.instrument} Δ=${detected.priceChangePercent.toFixed(2)}% ratio=${detected.volumeRatio.toFixed(2)} turnover=${detected.turnover.toFixed(2)}`
         });
 
         void this.notifySignal(detected);
@@ -199,21 +222,14 @@ export class OkxSignalService {
         logger.info('OKX pump/dump alert', { ...detected });
       }
 
+      for (const [key, detectedAt] of latestDetectionsByKey.entries()) {
+        this.lastDetectedAtByKey.set(key, detectedAt);
+      }
+
       this.emitAggregateFlowEvents();
       this.logDiagnostics();
-      return signals.map((signal) => ({
-        marketType: signal.marketType,
-        type: signal.direction,
-        instrument: signal.instId,
-        timestamp: signal.detectedAt,
-        price: signal.price,
-        turnover: signal.turnover,
-        averageTurnover: signal.averageTurnover,
-        volumeRatio: signal.volumeRatio,
-        tradeCount: signal.tradeCount,
-        priceChangePercent: signal.priceChangePercent,
-        windowSeconds: signal.windowSeconds
-      }));
+      this.expireStaleSignals(Number.isFinite(now) ? now : Date.now());
+      return lifecycleSignals;
   }
 
   async start(): Promise<void> {
@@ -246,8 +262,28 @@ export class OkxSignalService {
     this.ws.close();
   }
 
-  getSignals(marketType?: 'SPOT' | 'UM_XPERP'): OkxDetectedSignal[] {
-    return [...this.signals].reverse().filter((signal) => !marketType || signal.marketType === marketType);
+  getSignals(marketType?: 'SPOT' | 'UM_XPERP', status?: 'WATCH' | 'CONFIRMED' | 'EXPIRED' | 'ALL'): OkxDetectedSignal[] {
+    this.expireStaleSignals();
+    const active = [...this.signals.values()]
+      .filter((signal) => !marketType || signal.marketType === marketType)
+      .sort((a, b) => b.timestamp - a.timestamp);
+
+    if (status === 'WATCH' || status === 'CONFIRMED') {
+      return active.filter((signal) => signal.status === status);
+    }
+
+    if (status === 'EXPIRED') {
+      return this.expiredSignals
+        .filter((signal) => !marketType || signal.marketType === marketType)
+        .sort((a, b) => b.timestamp - a.timestamp);
+    }
+
+    if (status === 'ALL') {
+      return [...active, ...this.expiredSignals.filter((signal) => !marketType || signal.marketType === marketType)]
+        .sort((a, b) => b.timestamp - a.timestamp);
+    }
+
+    return active;
   }
 
   getScalpingSignals(marketType: 'SPOT' | 'UM_XPERP'): ScalpingSignal[] {
@@ -312,14 +348,51 @@ export class OkxSignalService {
       receivedTrades: this.receivedTrades,
       detectorEmittedSignals: this.detectorEmittedSignals,
       detectorNoSignalTrades: this.detectorNoSignalTrades,
-      bufferedSignals: this.signals.length
+      bufferedSignals: this.signals.size
     });
 
     this.pushActivity({
       timestamp: now,
       type: 'ANALYSIS',
-      message: `processed=${this.receivedTrades} emitted=${this.detectorEmittedSignals} buffered=${this.signals.length}`
+      message: `processed=${this.receivedTrades} emitted=${this.detectorEmittedSignals} buffered=${this.signals.size}`
     });
+  }
+
+  private expireSignal(signal: OkxDetectedSignal): void {
+    if (signal.status === 'EXPIRED') return;
+    const expired: OkxDetectedSignal = {
+      ...signal,
+      status: 'EXPIRED'
+    };
+    this.expiredSignals.push(expired);
+    if (this.expiredSignals.length > 100) {
+      this.expiredSignals.splice(0, this.expiredSignals.length - 100);
+    }
+  }
+
+  private expireStaleSignals(referenceTimestamp = Date.now()): void {
+    for (const [key, signal] of this.signals.entries()) {
+      if (referenceTimestamp <= signal.expiresAt) continue;
+      this.expireSignal(signal);
+      this.signals.delete(key);
+    }
+  }
+
+  private promoteWatchSignals(marketType: 'SPOT' | 'UM_XPERP', instrument: string, timestamp: number, price: number): void {
+    if (!Number.isFinite(timestamp) || !Number.isFinite(price) || price <= 0) return;
+    for (const [key, signal] of this.signals.entries()) {
+      if (signal.marketType !== marketType || signal.instrument !== instrument || signal.status !== 'WATCH') continue;
+      if (timestamp <= signal.timestamp || timestamp > signal.expiresAt) continue;
+      const directionStillValid = signal.type === 'PUMP' ? price >= signal.price : price <= signal.price;
+      if (!directionStillValid) continue;
+      this.signals.set(key, {
+        ...signal,
+        status: 'CONFIRMED',
+        timestamp,
+        price,
+        expiresAt: timestamp + this.signalTtlMs
+      });
+    }
   }
 
   private async notifySignal(signal: OkxDetectedSignal, attempt = 0): Promise<void> {
