@@ -689,16 +689,21 @@ export class DashboardComponent implements OnInit, OnDestroy {
   alertsPanelOpen = this.readPanelState('alerts');
   private signalsSubscription?: Subscription;
   private activitySubscription?: Subscription;
+  private backendHealthRequest?: Subscription;
   private manualScanRequest?: Subscription;
   private manualScanRetryTimer?: ReturnType<typeof setTimeout>;
   private autoScanCountdownTimer?: ReturnType<typeof setTimeout>;
+  private autoScanBackendRetryTimer?: ReturnType<typeof setTimeout>;
   private autoScanWaitResolve?: () => void;
   private manualScanCompletion?: (success: boolean) => void;
   private autoScanDeadline = 0;
   private autoScanWaitStartedAt = 0;
   private autoScanGeneration = 0;
+  private autoScanBackendCheckInFlight = false;
+  private autoScanAutoStartEnabled = true;
   private componentDestroyed = false;
   private readonly manualScanMaxRetries = 2;
+  private readonly autoScanBackendRetryMs = 5000;
   private readonly signalModeSelection = new BehaviorSubject<SignalMode>('PUMP_DUMP');
   private readonly momentumStatusFilterSelection = new BehaviorSubject<MomentumSignalStatusFilter>('ACTIVE');
   private readonly manualScannerSignalsByMarket: Record<MarketType, ManualOkxSignal[]> = { SPOT: [], UM_XPERP: [] };
@@ -762,18 +767,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   constructor(private readonly http: HttpClient, private readonly changeDetector: ChangeDetectorRef, private readonly marketSelection: MarketSelectionService) {}
 
   ngOnInit(): void {
-    this.http
-      .get<{ status: string }>('/api/health')
-      .subscribe({
-        next: (response) => {
-          this.backendStatus = response.status === 'ok' ? 'OK' : response.status;
-          this.changeDetector.markForCheck();
-        },
-        error: () => {
-          this.backendStatus = 'ERROR';
-          this.changeDetector.markForCheck();
-        },
-      });
+    this.startAutomaticScan();
 
     this.signalsSubscription = combineLatest([this.marketSelection.marketType$, this.signalModeSelection, this.momentumStatusFilterSelection])
       .pipe(switchMap(([marketType, mode, momentumStatusFilter]) => {
@@ -841,11 +835,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
         const payload = this.unwrapData<OkxActivityPayload | ApiEnvelope<OkxActivityPayload>>(response);
         const data = payload && 'events' in payload ? payload : payload && 'data' in payload ? payload.data : null;
         this.liveActivityEvents = Array.isArray(data?.events) ? data.events : [];
-        const reportedWsStatus = data?.counters?.wsStatus;
         this.activityCounters = data?.counters ?? this.activityCounters;
         this.detectionConfig = data?.detection ?? null;
         this.activityError = false;
-        this.autoStartManualScannerFallback(reportedWsStatus);
         this.changeDetector.markForCheck();
         this.scrollActivityToBottom();
       });
@@ -861,8 +853,10 @@ export class DashboardComponent implements OnInit, OnDestroy {
     completion?.(false);
     this.signalsSubscription?.unsubscribe();
     this.activitySubscription?.unsubscribe();
+    this.backendHealthRequest?.unsubscribe();
     this.manualScanRequest?.unsubscribe();
     if (this.manualScanRetryTimer !== undefined) clearTimeout(this.manualScanRetryTimer);
+    if (this.autoScanBackendRetryTimer !== undefined) clearTimeout(this.autoScanBackendRetryTimer);
     this.manualScanLoading = false;
   }
 
@@ -977,6 +971,36 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   startAutomaticScan(): void {
+    if (this.autoScanRunning || this.manualScanLoading || this.componentDestroyed || this.autoScanBackendCheckInFlight) return;
+    this.autoScanAutoStartEnabled = true;
+    this.clearAutoScanBackendRetry();
+    this.autoScanStatus = 'Checking backend';
+    this.autoScanCountdownSeconds = 0;
+    this.changeDetector.markForCheck();
+    this.autoScanBackendCheckInFlight = true;
+    this.backendHealthRequest?.unsubscribe();
+    this.backendHealthRequest = this.http.get<{ status: string }>('/api/health', { timeout: 5000 }).subscribe({
+      next: (response) => {
+        this.autoScanBackendCheckInFlight = false;
+        const available = response.status === 'ok';
+        this.backendStatus = available ? 'OK' : response.status;
+        if (!available) {
+          this.handleAutoScanBackendUnavailable();
+          this.changeDetector.markForCheck();
+          return;
+        }
+        this.beginAutomaticScanLoop();
+      },
+      error: () => {
+        this.autoScanBackendCheckInFlight = false;
+        this.backendStatus = 'ERROR';
+        this.handleAutoScanBackendUnavailable();
+        this.changeDetector.markForCheck();
+      },
+    });
+  }
+
+  private beginAutomaticScanLoop(): void {
     if (this.autoScanRunning || this.manualScanLoading || this.componentDestroyed) return;
     this.autoScanRunning = true;
     this.autoScanStatus = 'Scanning';
@@ -987,7 +1011,17 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   stopAutomaticScan(): void {
-    if (!this.autoScanRunning) return;
+    this.autoScanAutoStartEnabled = false;
+    this.autoScanBackendCheckInFlight = false;
+    this.backendHealthRequest?.unsubscribe();
+    this.backendHealthRequest = undefined;
+    this.clearAutoScanBackendRetry();
+    if (!this.autoScanRunning) {
+      this.autoScanStatus = 'Stopped';
+      this.autoScanCountdownSeconds = 0;
+      this.changeDetector.markForCheck();
+      return;
+    }
     this.autoScanRunning = false;
     this.autoScanGeneration++;
     this.clearAutoScanWait();
@@ -1004,6 +1038,29 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.autoScanStatus = 'Stopped';
     this.autoScanCountdownSeconds = 0;
     this.changeDetector.markForCheck();
+  }
+
+  private handleAutoScanBackendUnavailable(): void {
+    if (!this.autoScanAutoStartEnabled || this.componentDestroyed || this.autoScanRunning) {
+      this.autoScanStatus = 'Stopped';
+      return;
+    }
+    this.autoScanStatus = 'Backend unavailable';
+    this.scheduleAutoScanBackendRetry();
+  }
+
+  private scheduleAutoScanBackendRetry(): void {
+    if (this.autoScanBackendRetryTimer !== undefined || !this.autoScanAutoStartEnabled || this.componentDestroyed || this.autoScanRunning) return;
+    this.autoScanBackendRetryTimer = setTimeout(() => {
+      this.autoScanBackendRetryTimer = undefined;
+      if (!this.autoScanAutoStartEnabled || this.componentDestroyed || this.autoScanRunning || this.autoScanBackendCheckInFlight) return;
+      this.startAutomaticScan();
+    }, this.autoScanBackendRetryMs);
+  }
+
+  private clearAutoScanBackendRetry(): void {
+    if (this.autoScanBackendRetryTimer !== undefined) clearTimeout(this.autoScanBackendRetryTimer);
+    this.autoScanBackendRetryTimer = undefined;
   }
 
   private async runAutomaticScanLoop(generation: number): Promise<void> {
@@ -1160,11 +1217,6 @@ export class DashboardComponent implements OnInit, OnDestroy {
     } catch {
       // Automatic scanner still works even if browser storage is unavailable.
     }
-  }
-
-  private autoStartManualScannerFallback(reportedWsStatus: OkxActivityCounters['wsStatus'] | undefined): void {
-    if ((reportedWsStatus !== 'DISCONNECTED' && reportedWsStatus !== 'ERROR') || this.autoScanRunning || this.manualScanLoading || this.componentDestroyed) return;
-    this.startAutomaticScan();
   }
 
   eventIcon(type: ActivityType): string {

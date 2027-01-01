@@ -5,6 +5,25 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import { DashboardComponent } from './dashboard.component';
 import { MarketSelectionService } from '../market-selection.service';
 
+const autoScanBatch = (marketType: 'SPOT' | 'UM_XPERP') => ({
+  scanTimestamp: '2026-12-30T00:00:00.000Z',
+  marketType,
+  scannedInstruments: 0,
+  totalInstruments: 0,
+  universeVersion: 'auto-start',
+  offset: 0,
+  nextOffset: null,
+  batchComplete: true,
+  signals: [],
+  skippedInstruments: [],
+  errors: [],
+});
+
+function completeInitialAutomaticScan(http: HttpTestingController): void {
+  http.expectOne((request) => request.url === '/api/manualOkxScan' && request.body.marketType === 'SPOT' && request.body.offset === 0).flush(autoScanBatch('SPOT'));
+  http.expectOne((request) => request.url === '/api/manualOkxScan' && request.body.marketType === 'UM_XPERP' && request.body.offset === 0).flush(autoScanBatch('UM_XPERP'));
+}
+
 describe('DashboardComponent', () => {
   beforeEach(() => {
     localStorage.setItem('tbot.marketType', 'SPOT');
@@ -38,6 +57,8 @@ describe('DashboardComponent', () => {
       events: [{ timestamp: 1700000000000, type: 'SYSTEM', message: 'WebSocket connected' }],
       detection: { windowSeconds: 5, minPriceChangePercent: 0.7, minVolumeRatio: 2, minTurnover: 750, minTradeCount: 6, baselineSamples: 20, cooldownMs: 60000 },
     } });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
     await fixture.whenStable();
 
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
@@ -85,6 +106,8 @@ describe('DashboardComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
     http.expectOne('/api/health').flush({ status: 'ok' });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
     const oldSignals = http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'SPOT');
     const oldActivity = http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'SPOT');
     const selector = fixture.nativeElement.querySelector('select[aria-label="Signals market"]') as HTMLSelectElement;
@@ -170,6 +193,8 @@ describe('DashboardComponent', () => {
       counters: { wsStatus: 'CONNECTED', receivedTrades: 1, activeInstruments: 1, pumpAlerts: 1, dumpAlerts: 0 },
       events: [{ timestamp: 1700000000000, type: 'SIGNAL', instrument: 'BTC-USDC', message: 'Momentum detected' }],
     } });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
     fixture.componentInstance.manualScanLoading = true;
     fixture.componentInstance.manualScanScanned = 5;
     fixture.componentInstance.manualScanTotal = 10;
@@ -219,6 +244,8 @@ describe('DashboardComponent', () => {
       counters: { wsStatus: 'CONNECTED', receivedTrades: 1, activeInstruments: 1, pumpAlerts: 1, dumpAlerts: 1 },
       events: [],
     } });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
     fixture.detectChanges();
 
     const headers = Array.from(fixture.nativeElement.querySelectorAll('.alerts-panel thead th') as NodeListOf<HTMLTableCellElement>, (th) => th.textContent?.trim());
@@ -316,6 +343,8 @@ describe('DashboardComponent', () => {
     http.expectOne('/api/health').flush({ status: 'ok' });
     http.expectOne((request) => request.url === '/api/okx/signals').flush({ data: [] });
     http.expectOne((request) => request.url === '/api/okx/activity').flush({ data: { events: [], counters: { wsStatus: 'CONNECTED', receivedTrades: 0, activeInstruments: 0, pumpAlerts: 0, dumpAlerts: 0 } } });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
     expect(fixture.componentInstance.autoScanIntervalSeconds).toBe(60);
     fixture.componentInstance.setAutoScanInterval(30);
     expect(localStorage.getItem('okx-dashboard-auto-scan-interval')).toBe('30');
@@ -333,6 +362,8 @@ describe('DashboardComponent', () => {
     const market = TestBed.inject(MarketSelectionService);
     fixture.detectChanges();
     http.expectOne('/api/health').flush({ status: 'ok' });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
     const oldSignals = http.expectOne((request) => request.url === '/api/okx/signals' && request.params.get('marketType') === 'SPOT');
     const oldActivity = http.expectOne((request) => request.url === '/api/okx/activity' && request.params.get('marketType') === 'SPOT');
 
@@ -363,6 +394,8 @@ describe('DashboardComponent', () => {
     fixture.detectChanges();
     http.expectOne('/api/health').flush({ status: 'ok' });
     http.expectOne((req) => req.url === '/api/okx/activity').flush({ data: { events: [] } });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
     const pumpRequest = http.expectOne((req) => req.url === '/api/okx/signals');
     http.expectNone((req) => req.url === '/api/okx/scalping-signals');
     const selector = fixture.nativeElement.querySelector('select[aria-label="Signal mode"]') as HTMLSelectElement;
@@ -436,6 +469,8 @@ describe('DashboardComponent', () => {
       http.expectOne('/api/health').flush({ status: 'ok' });
       http.expectOne((req) => req.url === '/api/okx/signals').flush({ data: [] });
       http.expectOne((req) => req.url === '/api/okx/activity').flush({ data: { events: [] } });
+      completeInitialAutomaticScan(http);
+      fixture.componentInstance.stopAutomaticScan();
     });
 
     afterEach(() => {
@@ -764,6 +799,8 @@ describe('DashboardComponent', () => {
       vi.useFakeTimers();
       const component = fixture.componentInstance;
       component.startAutomaticScan();
+      expect(component.autoScanStatus).toBe('Checking backend');
+      http.expectOne('/api/health').flush({ status: 'ok' });
       expect(component.autoScanStatus).toBe('Scanning');
       request('SPOT', 0).flush(batch('SPOT', 0, 1, 2));
       request('SPOT', 1).flush(batch('SPOT', 1, 1, 2));
@@ -787,6 +824,7 @@ describe('DashboardComponent', () => {
       vi.useFakeTimers();
       const component = fixture.componentInstance;
       component.startAutomaticScan();
+      http.expectOne('/api/health').flush({ status: 'ok' });
       component.setAutoScanInterval(60);
       request('SPOT', 0).flush(batch('SPOT', 0, 0, 0));
       request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
@@ -809,12 +847,13 @@ describe('DashboardComponent', () => {
       vi.useFakeTimers();
       const component = fixture.componentInstance;
       component.startAutomaticScan();
+      http.expectOne('/api/health').flush({ status: 'ok' });
       request('SPOT', 0).flush(batch('SPOT', 0, 0, 0));
       request('UM_XPERP', 0).flush(batch('UM_XPERP', 0, 0, 0));
       await Promise.resolve();
       component.stopAutomaticScan();
       await vi.advanceTimersByTimeAsync(120_000);
-      expect(component.autoScanStatus).toBe('Stopped');
+      expect(component.autoScanRunning).toBe(false);
       http.expectNone('/api/manualOkxScan');
     });
   });
@@ -829,6 +868,8 @@ describe('DashboardComponent', () => {
     const market = TestBed.inject(MarketSelectionService);
     fixture.detectChanges();
     http.expectOne('/api/health').flush({ status: 'ok' });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
     http.expectOne((req) => req.url === '/api/okx/signals').flush({ data: [] });
     const activity = http.expectOne((req) => req.url === '/api/okx/activity');
     fixture.componentInstance.setSignalMode('SCALPING');
@@ -864,6 +905,8 @@ describe('DashboardComponent', () => {
       const http = TestBed.inject(HttpTestingController);
       fixture.detectChanges();
       http.expectOne('/api/health').flush({ status: 'ok' });
+      completeInitialAutomaticScan(http);
+      fixture.componentInstance.stopAutomaticScan();
       http.expectOne((req) => req.url === '/api/okx/signals').flush({ data: [] });
       http.expectOne((req) => req.url === '/api/okx/activity').flush({ data: { events: [] } });
       fixture.componentInstance.setSignalMode('SCALPING');
