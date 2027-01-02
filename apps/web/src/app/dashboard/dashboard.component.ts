@@ -200,8 +200,7 @@ interface OkxActivityPayload {
             <summary>Skipped instruments and reasons</summary>
             <p *ngFor="let issue of manualScanResult?.skippedInstruments">{{ issue.instrument }}: {{ issue.reason }}</p>
           </details>
-          <div *ngIf="manualSignalsForSelectedMarket.length" class="table-wrap" role="region" aria-label="Manual scan signals table, horizontally scrollable" tabindex="0">
-            <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
+          <div *ngIf="manualSignalsForSelectedMarket.length" class="table-wrap" role="region" aria-label="Manual scan signals table" tabindex="0">
             <table aria-label="Manual OKX scan signals">
               <thead><tr>
                 <th>Instrument</th><th>Market Type</th><th>Direction</th><th>Price Change %</th>
@@ -209,13 +208,13 @@ interface OkxActivityPayload {
               </tr></thead>
               <tbody>
                 <tr *ngFor="let signal of manualSignalsForSelectedMarket">
-                  <td>{{ signal.instrument }}</td>
-                  <td>{{ signal.marketType }}</td>
-                  <td>{{ signal.direction }}</td>
-                  <td>{{ formatNumber(signal.priceChangePercent, 3) }}</td>
-                  <td>{{ formatNumber(signal.volumeRatio, 3) }}×</td>
-                  <td>{{ formatNumber(signal.turnover, 2) }} {{ signal.turnoverCurrency }}</td>
-                  <td>{{ signal.timestamp }}</td>
+                  <td data-label="Instrument">{{ signal.instrument }}</td>
+                  <td data-label="Market Type">{{ signal.marketType }}</td>
+                  <td data-label="Direction">{{ signal.direction }}</td>
+                  <td data-label="Price Change %">{{ formatNumber(signal.priceChangePercent, 3) }}</td>
+                  <td data-label="Volume Ratio">{{ formatNumber(signal.volumeRatio, 3) }}×</td>
+                  <td data-label="Turnover">{{ formatNumber(signal.turnover, 2) }} {{ signal.turnoverCurrency }}</td>
+                  <td data-label="Timestamp">{{ signal.timestamp }}</td>
                 </tr>
               </tbody>
             </table>
@@ -261,10 +260,10 @@ interface OkxActivityPayload {
 
       <div class="activity-log" #activityLog>
         <div *ngFor="let event of activityEvents" class="activity-row" [ngClass]="eventClass(event.type)">
-          <span class="event-ts">{{ formatTimestamp(event.timestamp) }}</span>
-          <span class="event-type">{{ eventIcon(event.type) }} {{ event.type }}<small *ngIf="event.source">{{ event.source }}</small></span>
-          <span class="event-inst">{{ event.instrument ?? '—' }}</span>
-          <span class="event-msg"><small *ngIf="event.marketType">{{ event.marketType }} · </small>{{ event.message }}</span>
+          <span class="event-ts" data-label="Timestamp">{{ formatTimestamp(event.timestamp) }}</span>
+          <span class="event-type" data-label="Type">{{ eventIcon(event.type) }} {{ event.type }}<small *ngIf="event.source">{{ event.source }}</small></span>
+          <span class="event-inst" data-label="Instrument">{{ event.instrument ?? '—' }}</span>
+          <span class="event-msg" data-label="Message"><small *ngIf="event.marketType">{{ event.marketType }} · </small>{{ event.message }}</span>
         </div>
         <div *ngIf="activityEvents.length === 0" class="activity-empty">No activity yet.</div>
       </div>
@@ -299,8 +298,7 @@ interface OkxActivityPayload {
       <p *ngIf="!signalsError && pumpDumpAlerts.length === 0 && !activityError && activityCounters.wsStatus === 'CONNECTED' && activityCounters.receivedTrades > 0">No momentum signals detected — scanner receiving trades</p>
       <p *ngIf="!signalsError && pumpDumpAlerts.length === 0 && (activityError || activityCounters.wsStatus !== 'CONNECTED' || activityCounters.receivedTrades === 0)">No momentum signals detected. Scanner connection or trade feed not confirmed.</p>
 
-      <div *ngIf="pumpDumpAlerts.length > 0" class="table-wrap" role="region" aria-label="Momentum signals table, horizontally scrollable" tabindex="0">
-        <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
+      <div *ngIf="pumpDumpAlerts.length > 0" class="table-wrap" role="region" aria-label="Momentum signals table" tabindex="0">
         <table>
           <thead>
             <tr>
@@ -317,15 +315,15 @@ interface OkxActivityPayload {
           </thead>
           <tbody>
             <tr *ngFor="let signal of pumpDumpAlerts">
-              <td>{{ signal.source }}</td>
-              <td>{{ signal.timestampDisplay }}</td>
-              <td>{{ signal.instrument }}</td>
-              <td>{{ signal.type }}</td>
-              <td><span class="signal-status" [ngClass]="statusClass(signal.status)">{{ signal.status }}</span></td>
-              <td>{{ formatNumber(signal.priceChangePercent, 2) }}</td>
-              <td>{{ formatNumber(signal.volumeRatio, 2) }}</td>
-              <td>{{ formatNumber(signal.turnover, 2) }}</td>
-              <td>{{ signal.windowSeconds ?? '—' }}</td>
+              <td data-label="Source">{{ signal.source }}</td>
+              <td data-label="Timestamp">{{ signal.timestampDisplay }}</td>
+              <td data-label="Instrument">{{ signal.instrument }}</td>
+              <td data-label="Type">{{ signal.type }}</td>
+              <td data-label="Status"><span class="signal-status" [ngClass]="statusClass(signal.status)">{{ signal.status }}</span></td>
+              <td data-label="Price Change %">{{ formatNumber(signal.priceChangePercent, 2) }}</td>
+              <td data-label="Volume Ratio">{{ formatNumber(signal.volumeRatio, 2) }}</td>
+              <td data-label="Turnover">{{ formatNumber(signal.turnover, 2) }}</td>
+              <td data-label="Window (s)">{{ signal.windowSeconds ?? '—' }}</td>
             </tr>
           </tbody>
         </table>
@@ -337,8 +335,7 @@ interface OkxActivityPayload {
           <p *ngIf="signalsLoading">Loading scalping signals…</p>
           <p *ngIf="signalsError" class="error">Failed to load OKX scalping signals. Retrying…</p>
           <p *ngIf="!signalsLoading && !signalsError && scalpingSignals.length === 0">No scalping signals available.</p>
-          <div *ngIf="scalpingSignals.length > 0" class="table-wrap" role="region" aria-label="Scalping signals table, horizontally scrollable" tabindex="0">
-            <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
+          <div *ngIf="scalpingSignals.length > 0" class="table-wrap" role="region" aria-label="Scalping signals table" tabindex="0">
             <table>
               <thead><tr>
                 <th>Timestamp</th><th>Instrument</th><th>Market</th><th>Direction</th><th>Score</th><th>Level</th>
@@ -347,14 +344,14 @@ interface OkxActivityPayload {
               </tr></thead>
               <tbody>
                 <tr *ngFor="let signal of scalpingSignals">
-                  <td>{{ formatScalpingTimestamp(signal.timestamp) }}</td>
-                  <td>{{ signal.instrument || 'NA' }}</td><td>{{ signal.marketType || 'NA' }}</td>
-                  <td>{{ signal.direction || 'NA' }}</td><td>{{ formatScalpingNumber(signal.score) }}</td>
-                  <td>{{ signal.level || 'NA' }}</td><td>{{ formatScalpingNumber(signal.priceChangePercent) }}</td>
-                  <td>{{ formatScalpingNumber(signal.relativeVolume) }}</td><td>{{ formatScalpingNumber(signal.delta) }}</td>
-                  <td>{{ signal.cvdDirection || 'NA' }}</td><td>{{ formatScalpingNumber(signal.spreadPercent) }}</td>
-                  <td>{{ formatScalpingNumber(signal.coveragePercent) }}</td>
-                  <td>{{ signal.turnoverEstimated === true ? 'Estimated' : signal.turnoverEstimated === false ? 'Not estimated' : 'NA' }}</td>
+                  <td data-label="Timestamp">{{ formatScalpingTimestamp(signal.timestamp) }}</td>
+                  <td data-label="Instrument">{{ signal.instrument || 'NA' }}</td><td data-label="Market">{{ signal.marketType || 'NA' }}</td>
+                  <td data-label="Direction">{{ signal.direction || 'NA' }}</td><td data-label="Score">{{ formatScalpingNumber(signal.score) }}</td>
+                  <td data-label="Level">{{ signal.level || 'NA' }}</td><td data-label="Price Change %">{{ formatScalpingNumber(signal.priceChangePercent) }}</td>
+                  <td data-label="Relative Volume">{{ formatScalpingNumber(signal.relativeVolume) }}</td><td data-label="Delta (ratio)">{{ formatScalpingNumber(signal.delta) }}</td>
+                  <td data-label="CVD Direction">{{ signal.cvdDirection || 'NA' }}</td><td data-label="Spread %">{{ formatScalpingNumber(signal.spreadPercent) }}</td>
+                  <td data-label="Coverage %">{{ formatScalpingNumber(signal.coveragePercent) }}</td>
+                  <td data-label="Turnover Estimate">{{ signal.turnoverEstimated === true ? 'Estimated' : signal.turnoverEstimated === false ? 'Not estimated' : 'NA' }}</td>
                 </tr>
               </tbody>
             </table>
@@ -367,8 +364,7 @@ interface OkxActivityPayload {
         <p *ngIf="signalsLoading">Loading combined signals…</p>
         <p *ngIf="signalsError" class="error">Failed to load OKX combined signals. Retrying…</p>
         <p *ngIf="!signalsLoading && !signalsError && combinedSignals.length === 0">No combined signals available.</p>
-        <div *ngIf="combinedSignals.length > 0" class="table-wrap" role="region" aria-label="Combined signals table, horizontally scrollable" tabindex="0">
-          <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
+        <div *ngIf="combinedSignals.length > 0" class="table-wrap" role="region" aria-label="Combined signals table" tabindex="0">
           <table>
             <thead><tr>
               <th>Instrument</th><th>Market Type</th><th>Momentum Direction</th><th>Scalping Direction</th>
@@ -376,14 +372,14 @@ interface OkxActivityPayload {
             </tr></thead>
             <tbody>
               <tr *ngFor="let signal of combinedSignals">
-                <td>{{ signal.instrument }}</td>
-                <td>{{ signal.marketType }}</td>
-                <td>{{ signal.momentumDirection ?? 'NA' }}</td>
-                <td>{{ signal.scalpingDirection ?? 'NA' }}</td>
-                <td>{{ formatScalpingNumber(signal.scalpingScore) }}</td>
-                <td>{{ signal.momentumStatus ?? 'NA' }}</td>
-                <td>{{ formatScalpingTimestamp(signal.timestamp) }}</td>
-                <td><span class="combined-agreement" [ngClass]="combinedAgreementClass(signal.agreement)">{{ signal.agreement }}</span></td>
+                <td data-label="Instrument">{{ signal.instrument }}</td>
+                <td data-label="Market Type">{{ signal.marketType }}</td>
+                <td data-label="Momentum Direction">{{ signal.momentumDirection ?? 'NA' }}</td>
+                <td data-label="Scalping Direction">{{ signal.scalpingDirection ?? 'NA' }}</td>
+                <td data-label="Scalping Score">{{ formatScalpingNumber(signal.scalpingScore) }}</td>
+                <td data-label="Momentum Status">{{ signal.momentumStatus ?? 'NA' }}</td>
+                <td data-label="Timestamp">{{ formatScalpingTimestamp(signal.timestamp) }}</td>
+                <td data-label="Agreement"><span class="combined-agreement" [ngClass]="combinedAgreementClass(signal.agreement)">{{ signal.agreement }}</span></td>
               </tr>
             </tbody>
           </table>
@@ -392,6 +388,7 @@ interface OkxActivityPayload {
         </div>
       </details>
     </section>
+
   `,
   styles: [
     `
@@ -545,10 +542,6 @@ interface OkxActivityPayload {
         overflow-x: auto;
       }
 
-      .table-scroll-hint {
-        display: none;
-      }
-
       .counters {
         margin-top: 0.5rem;
         display: flex;
@@ -687,26 +680,73 @@ interface OkxActivityPayload {
 
         .activity-row {
           grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          gap: 0.65rem;
+          margin: 0.5rem;
+          padding: 0.75rem;
+          border: 1px solid var(--app-row-border);
+          border-radius: 8px;
+          background: var(--app-surface);
         }
 
         .event-ts,
         .event-msg { grid-column: 1 / -1; }
         .event-type small { display: block; }
 
-        .table-wrap {
-          max-width: 100%;
-          overscroll-behavior-x: contain;
+        .activity-row > span {
+          min-width: 0;
+          overflow-wrap: anywhere;
         }
 
-        .table-scroll-hint {
-          display: block;
-          position: sticky;
-          left: 0;
-          width: fit-content;
-          max-width: 100%;
+        .activity-row > span::before,
+        td::before {
+          content: attr(data-label);
           color: var(--app-muted);
-          font-size: 0.85rem;
+          font-size: 0.8rem;
+          font-weight: 600;
         }
+
+        .activity-row > span::before {
+          display: block;
+          margin-bottom: 0.2rem;
+        }
+
+        .table-wrap {
+          max-width: 100%;
+          overflow: visible;
+        }
+
+        table, tbody, tr {
+          display: block;
+        }
+
+        thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          padding: 0;
+          margin: -1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+        }
+
+        tbody tr {
+          margin-bottom: 0.75rem;
+          padding: 0.5rem 0.75rem;
+          border: 1px solid var(--app-border);
+          border-radius: 8px;
+          background: var(--app-surface);
+        }
+
+        td {
+          display: grid;
+          grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+          gap: 0.75rem;
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+
+        td:last-child { border-bottom: 0; }
       }
     `,
   ],

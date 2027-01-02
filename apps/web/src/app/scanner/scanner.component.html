@@ -55,23 +55,23 @@
           <th [attr.aria-sort]="ariaSort('duration')"><button type="button" class="sort-button" [class.sorted]="isSorted('duration')" (click)="toggleSort('duration')">Duration <span class="sort-indicator">{{ sortIndicator('duration') }}</span></button></th>
           <th [attr.aria-sort]="ariaSort('profit')"><button type="button" class="sort-button" [class.sorted]="isSorted('profit')" (click)="toggleSort('profit')">Net cycle <span class="sort-indicator">{{ sortIndicator('profit') }}</span></button></th>
           <th [attr.aria-sort]="ariaSort('assessedAt')"><button type="button" class="sort-button" [class.sorted]="isSorted('assessedAt')" (click)="toggleSort('assessedAt')">Assessed at (UTC) <span class="sort-indicator">{{ sortIndicator('assessedAt') }}</span></button></th>
-          <th>Actions</th>
+          <th class="actions-heading">Actions</th>
         </tr></thead>
         <tbody>
           @for (item of visible; track item.exchange + ':' + item.symbol) {
-            <tr>
-              <td><strong>{{ item.symbol }}</strong><small>{{ item.exchange }} · {{ item.quoteCoin }}</small></td>
-              <td>{{ formatPrice(item.price) }}</td><td>{{ item.turnover24h | number:'1.0-0' }}</td><td><span class="status-pill">{{ item.status }}</span></td>
-              <td>{{ formatPrice(item.range?.low) }} / {{ formatPrice(item.range?.high) }}</td>
-              <td>{{ item.range ? (item.range.widthPercent | number:'1.2-2') + '%' : '—' }}</td><td>{{ item.range?.category ?? '—' }}</td>
-              <td>{{ item.range ? (item.range.positionPercent | number:'1.1-1') + '% · ' + item.range.zone : '—' }}</td>
-              <td>{{ item.range?.stability ?? '—' }}</td><td>{{ item.range ? (item.range.durationMs / 3600000 | number:'1.1-1') + ' h' : '—' }}@if (durationCoverageLabel(item); as coverage) { <small>{{ coverage }}</small> }</td>
-              <td>{{ item.gridProfit.netCycleReturnPercent != null ? (item.gridProfit.netCycleReturnPercent | number:'1.3-3') + '%' : '—' }}<small>{{ item.gridProfit.state }}</small></td>
-              <td>{{ item.timestamps.assessedAt | date:'yyyy-MM-dd HH:mm:ss.SSS':'UTC' }}@if (assessmentAgeWarning(item); as warning) { <small class="warning">{{ warning }}</small> }</td>
-              <td class="actions"><button type="button" (click)="toggleDetails(item)" [attr.aria-expanded]="isExpanded(item)">Details</button><button type="button" (click)="selected = item" [disabled]="!canChart(item)" [title]="canChart(item) ? 'Open charts' : 'Exact OKX spot instrument ID required'">Charts</button></td>
+            <tr class="opportunity-row">
+              <td data-label="Symbol"><strong>{{ item.symbol }}</strong><small>{{ item.exchange }} · {{ item.quoteCoin }}</small></td>
+              <td data-label="Price">{{ formatPrice(item.price) }}</td><td data-label="24h turnover">{{ item.turnover24h | number:'1.0-0' }}</td><td data-label="Status"><span class="status-pill">{{ item.status }}</span></td>
+              <td data-label="Range low / high">{{ formatPrice(item.range?.low) }} / {{ formatPrice(item.range?.high) }}</td>
+              <td data-label="Width">{{ item.range ? (item.range.widthPercent | number:'1.2-2') + '%' : '—' }}</td><td data-label="Category">{{ item.range?.category ?? '—' }}</td>
+              <td data-label="Position / zone">{{ item.range ? (item.range.positionPercent | number:'1.1-1') + '% · ' + item.range.zone : '—' }}</td>
+              <td data-label="Stability">{{ item.range?.stability ?? '—' }}</td><td data-label="Duration">{{ item.range ? (item.range.durationMs / 3600000 | number:'1.1-1') + ' h' : '—' }}@if (durationCoverageLabel(item); as coverage) { <small>{{ coverage }}</small> }</td>
+              <td data-label="Net cycle">{{ item.gridProfit.netCycleReturnPercent != null ? (item.gridProfit.netCycleReturnPercent | number:'1.3-3') + '%' : '—' }}<small>{{ item.gridProfit.state }}</small></td>
+              <td data-label="Assessed at (UTC)">{{ item.timestamps.assessedAt | date:'yyyy-MM-dd HH:mm:ss.SSS':'UTC' }}@if (assessmentAgeWarning(item); as warning) { <small class="warning">{{ warning }}</small> }</td>
+              <td data-label="Actions" class="actions"><button type="button" (click)="toggleDetails(item)" [attr.aria-expanded]="isExpanded(item)">Details</button><button type="button" (click)="selected = item" [disabled]="!canChart(item)" [title]="canChart(item) ? 'Open charts' : 'Exact OKX spot instrument ID required'">Charts</button></td>
             </tr>
             @if (isExpanded(item)) {
-              <tr><td colspan="13"><div class="spot-details">
+              <tr class="details-row"><td colspan="13"><div class="spot-details">
                 <div><h3>Assessment</h3><p>Reasons: {{ item.reasons.join(', ') || 'None' }}</p><p>Warnings: {{ item.warnings.join(', ') || 'None' }}</p><p>15m candle: {{ item.timestamps.candle15mAt || 'Unknown' }} · 5m candle: {{ item.timestamps.candle5mAt || 'Unknown' }}</p><p>Assessment ticker: {{ item.timestamps.tickerAt || 'Unknown' }}</p></div>
                 <div><h3>Range</h3>@if (item.range; as range) { <p>{{ range.priceVsRange }} · {{ range.zone }} · started {{ range.startTime }}</p><p>Touches low / high: {{ range.touchesLow }} / {{ range.touchesHigh }} · Inside: {{ range.insidePercent | number:'1.1-1' }}%</p><p>Drift: {{ range.driftPercent | number:'1.1-1' }}% · Expansion: {{ range.expansionPercent | number:'1.1-1' }}%</p><p>Stability reasons: {{ range.stabilityReasons.join(', ') || 'None' }}</p> } @else { <p>No range detected.</p> }</div>
                 <div><h3>Grid profit · {{ item.gridProfit.state }}</h3><p>Spacing: {{ item.gridProfit.spacingPercent == null ? 'Unknown' : item.gridProfit.spacingPercent + '%' }} · Buy: {{ formatPrice(item.gridProfit.buyPrice) }} · Sell: {{ formatPrice(item.gridProfit.sellPrice) }}</p><p>Buy fee rate: {{ item.gridProfit.buyFeeRate ?? 'Unknown' }} · Sell fee rate: {{ item.gridProfit.sellFeeRate ?? 'Unknown' }}</p><p>Assumptions: {{ item.gridProfit.assumptions.join('; ') || 'None provided' }}</p><p>Minimum order: {{ item.gridProfit.minimumOrderWarning || 'Not checked / unknown' }}</p></div>

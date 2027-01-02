@@ -47,3 +47,31 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 :host-context([data-theme='dark']) .duration-switch button.active { background: #2563eb; }
 :host-context([data-theme='dark']) .spot-table th .sort-button.sorted { color: #93c5fd; }
 :host-context([data-theme='dark']) .spot-table small.warning { color: #fbbf24; }
+
+@media (max-width: 720px) {
+	.spot-page, .spot-page > *, .spot-table-wrap { min-width: 0; }
+	.spot-controls input { box-sizing: border-box; max-width: 100%; }
+	.spot-message, .result-count { overflow-wrap: anywhere; }
+	.spot-table-wrap { overflow: visible; border: 0; border-radius: 0; }
+	.spot-table, .spot-table thead, .spot-table tbody { display: block; }
+	.spot-table thead { margin-bottom: .75rem; padding: .6rem; border: 1px solid #dce5ef; border-radius: .75rem; background: #f1f5f9; }
+	.spot-table thead tr { display: flex; flex-wrap: wrap; gap: .4rem; }
+	.spot-table thead tr::before { content: 'Sort by'; flex-basis: 100%; color: #475569; font-size: .75rem; font-weight: 700; }
+	.spot-table th { padding: 0; border: 0; white-space: normal; }
+	.spot-table th .sort-button { width: auto; padding: .4rem .55rem; border: 1px solid #cbd5e1; border-radius: .4rem; }
+	.spot-table th.actions-heading { display: none; }
+	.spot-table tbody { display: grid; gap: .75rem; }
+	.spot-table .opportunity-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .4rem; border: 1px solid #dce5ef; border-radius: .75rem; }
+	.spot-table .opportunity-row td { display: block; min-width: 0; padding: .5rem; border: 0; white-space: normal; overflow-wrap: anywhere; }
+	.spot-table .opportunity-row td::before { content: attr(data-label); display: block; margin-bottom: .25rem; color: #64748b; font-size: .7rem; font-weight: 700; text-transform: uppercase; }
+	.spot-table .opportunity-row td:first-child, .spot-table .opportunity-row td.actions { grid-column: 1 / -1; }
+	.spot-table .opportunity-row td.actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+	.spot-table .opportunity-row td.actions::before { flex-basis: 100%; }
+	.spot-table .details-row, .spot-table .details-row td { display: block; min-width: 0; }
+	.spot-table .details-row td { border: 1px solid #dce5ef; border-radius: .75rem; white-space: normal; overflow-wrap: anywhere; }
+	.spot-details { grid-template-columns: minmax(0, 1fr); }
+	:host-context([data-theme='dark']) .spot-table thead { background: #1e293b; border-color: #334155; }
+	:host-context([data-theme='dark']) .spot-table thead tr::before { color: #cbd5e1; }
+	:host-context([data-theme='dark']) .spot-table .opportunity-row td::before { color: #94a3b8; }
+	:host-context([data-theme='dark']) .spot-table .opportunity-row, :host-context([data-theme='dark']) .spot-table .details-row td { border-color: #334155; }
+}

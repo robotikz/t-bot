@@ -24,6 +24,15 @@ function completeInitialAutomaticScan(http: HttpTestingController): void {
   http.expectOne((request) => request.url === '/api/manualOkxScan' && request.body.marketType === 'UM_XPERP' && request.body.offset === 0).flush(autoScanBatch('UM_XPERP'));
 }
 
+function expectCellLabelsToMatchHeaders(table: HTMLTableElement): void {
+  const headers = Array.from(table.querySelectorAll('thead th'), (header) => header.textContent?.trim());
+  const rows = table.querySelectorAll<HTMLTableRowElement>('tbody tr');
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    expect(Array.from(row.cells, (cell) => cell.getAttribute('data-label'))).toEqual(headers);
+  }
+}
+
 describe('DashboardComponent', () => {
   beforeEach(() => {
     localStorage.setItem('tbot.marketType', 'SPOT');
@@ -179,7 +188,7 @@ describe('DashboardComponent', () => {
     http.verify();
   });
 
-  it('keeps scan progress, activity and scrollable signal tables accessible', async () => {
+  it('keeps scan progress, labeled activity and signal tables accessible', async () => {
     await TestBed.configureTestingModule({
       imports: [DashboardComponent],
       providers: [provideHttpClient(), provideHttpClientTesting()],
@@ -193,7 +202,7 @@ describe('DashboardComponent', () => {
     ] });
     http.expectOne((request) => request.url === '/api/okx/activity').flush({ data: {
       counters: { wsStatus: 'CONNECTED', receivedTrades: 1, activeInstruments: 1, pumpAlerts: 1, dumpAlerts: 0 },
-      events: [{ timestamp: 1700000000000, type: 'SIGNAL', instrument: 'BTC-USDC', message: 'Momentum detected' }],
+      events: [{ timestamp: 1700000000000, type: 'SIGNAL', instrument: 'BTC-USDC', message: 'Momentum detected', source: 'Live Scanner', marketType: 'SPOT' }],
     } });
     completeInitialAutomaticScan(http);
     fixture.componentInstance.stopAutomaticScan();
@@ -213,19 +222,84 @@ describe('DashboardComponent', () => {
     const root = fixture.nativeElement as HTMLElement;
     expect(root.querySelector('.manual-scan-controls [role="status"]')?.textContent).toContain('5 / 10 instruments · 50%');
     expect(root.querySelector('.activity-row')?.textContent).toContain('Momentum detected');
+    const activity = root.querySelector('.activity-row') as HTMLElement;
+    expect(Array.from(activity.children, (field) => field.getAttribute('data-label'))).toEqual(['Timestamp', 'Type', 'Instrument', 'Message']);
+    expect(activity.textContent).toContain('Live Scanner');
+    expect(activity.textContent).toContain('SPOT');
+    expect(root.querySelectorAll('.activity-log').length).toBe(1);
+    expect(root.querySelectorAll('h2').length).toBe(3);
     const regions = root.querySelectorAll<HTMLElement>('.table-wrap[role="region"]');
     expect(regions.length).toBe(2);
     expect(Array.from(regions, (region) => region.getAttribute('aria-label'))).toEqual([
-      'Manual scan signals table, horizontally scrollable',
-      'Momentum signals table, horizontally scrollable',
+      'Manual scan signals table',
+      'Momentum signals table',
     ]);
     for (const region of regions) {
       expect(region.tabIndex).toBe(0);
-      expect(region.querySelector('.table-scroll-hint')?.textContent).toContain('Swipe horizontally');
-      expect(region.querySelector('table')).toBeTruthy();
+      expectCellLabelsToMatchHeaders(region.querySelector('table') as HTMLTableElement);
     }
+    expect(Array.from(regions[0].querySelectorAll('tbody td'), (cell) => cell.textContent?.trim())).toEqual([
+      'ETH-USDC', 'SPOT', 'DUMP', '-1', '2×', '1,000 USDC', '2026-12-19T12:00:00Z',
+    ]);
+    const styles = Array.from(document.querySelectorAll('style'), (style) => style.textContent ?? '')
+      .find((style) => style.includes('.activity-row') && style.includes('@media (max-width: 720px)'));
+    expect(styles).toBeTruthy();
+    const [desktopStyles, mobileStyles] = styles!.split('@media (max-width: 720px)');
+    expect(desktopStyles).toContain('grid-template-columns: 220px 140px 140px 1fr');
+    expect(desktopStyles).toContain('border-collapse: collapse');
+    expect(mobileStyles).toContain('content: attr(data-label)');
+    expect(mobileStyles).toMatch(/tbody\[[^\]]+\]\s+tr\[[^\]]+\]/);
+    expect(mobileStyles).toContain('grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)');
+    expect(mobileStyles).toContain('height: 18rem');
     fixture.destroy();
     http.verify();
+  });
+
+  it('keeps auto-scroll on the activity log when updates are paused and resumed', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    vi.useFakeTimers();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const http = TestBed.inject(HttpTestingController);
+    try {
+      fixture.detectChanges();
+      const log = fixture.nativeElement.querySelector('.activity-log') as HTMLElement;
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, value: 500 });
+      http.expectOne('/api/health').flush({ status: 'ok' });
+      completeInitialAutomaticScan(http);
+      fixture.componentInstance.stopAutomaticScan();
+      http.expectOne((request) => request.url === '/api/okx/signals').flush({ data: [] });
+      http.expectOne((request) => request.url === '/api/okx/activity').flush({ data: { events: [{ timestamp: 1, type: 'SYSTEM', message: 'First' }] } });
+      vi.advanceTimersByTime(0);
+      expect(log.scrollTop).toBe(500);
+
+      const button = fixture.nativeElement.querySelector('.activity-controls button') as HTMLButtonElement;
+      button.click();
+      log.scrollTop = 42;
+      vi.advanceTimersByTime(2000);
+      http.expectOne((request) => request.url === '/api/okx/signals').flush({ data: [] });
+      http.expectOne((request) => request.url === '/api/okx/activity').flush({ data: { events: [{ timestamp: 2, type: 'SYSTEM', message: 'Paused' }] } });
+      vi.advanceTimersByTime(0);
+      fixture.detectChanges();
+      expect(log.scrollTop).toBe(42);
+      expect(log.textContent).toContain('Paused');
+      expect(button.textContent).toContain('Resume Auto-Scroll');
+
+      button.click();
+      vi.advanceTimersByTime(2000);
+      http.expectOne((request) => request.url === '/api/okx/signals').flush({ data: [] });
+      http.expectOne((request) => request.url === '/api/okx/activity').flush({ data: { events: [{ timestamp: 3, type: 'SYSTEM', message: 'Resumed' }] } });
+      vi.advanceTimersByTime(0);
+      fixture.detectChanges();
+      expect(log.scrollTop).toBe(500);
+      expect(log.textContent).toContain('Resumed');
+      http.verify();
+    } finally {
+      fixture.destroy();
+      vi.useRealTimers();
+    }
   });
 
   it('renders momentum signal statuses and reloads by selected status filter', async () => {
@@ -451,6 +525,7 @@ describe('DashboardComponent', () => {
     fixture.detectChanges();
     const rows = fixture.nativeElement.querySelectorAll('.alerts-panel tbody tr') as NodeListOf<HTMLTableRowElement>;
     expect(rows.length).toBe(2);
+    expectCellLabelsToMatchHeaders(fixture.nativeElement.querySelector('.alerts-panel table') as HTMLTableElement);
     expect(Array.from(rows[0].cells, (cell) => cell.textContent?.trim())).toEqual([
       '2023-11-14T22:13:20.000Z', 'BTC-USDC', 'SPOT', 'BUY', '87', 'CONFIRMED', '-0.75', '2.5', '-0.35', 'DOWN', '0.02', '93', 'Estimated',
     ]);
@@ -999,8 +1074,11 @@ describe('DashboardComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('OKX Combined Signals');
     const rows = fixture.nativeElement.querySelectorAll('.alerts-panel tbody tr') as NodeListOf<HTMLTableRowElement>;
     expect(rows.length).toBe(2);
+    expectCellLabelsToMatchHeaders(fixture.nativeElement.querySelector('.alerts-panel table') as HTMLTableElement);
     expect(Array.from(rows, (row) => row.cells[0].textContent?.trim())).toEqual(['ETH-USDC', 'BTC-USDC']);
     expect(Array.from(rows, (row) => row.cells[7].textContent?.trim())).toEqual(['CONFLICT', 'AGREEMENT']);
+    expect(rows[0].querySelector('.combined-agreement-conflict')).toBeTruthy();
+    expect(rows[1].querySelector('.combined-agreement-agreement')).toBeTruthy();
     fixture.destroy();
     http.verify();
   });

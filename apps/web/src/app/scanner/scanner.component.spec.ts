@@ -157,6 +157,47 @@ describe('spot grid scanner', () => {
     fixture.destroy();
   });
 
+  it('renders labeled result rows with functional sorting, filters, details and chart actions', () => {
+    const fixture = TestBed.createComponent(ScannerComponent);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const rows = () => Array.from(root.querySelectorAll<HTMLTableRowElement>('.opportunity-row'));
+    const labels = ['Symbol', 'Price', '24h turnover', 'Status', 'Range low / high', 'Width', 'Category', 'Position / zone', 'Stability', 'Duration', 'Net cycle', 'Assessed at (UTC)', 'Actions'];
+    expect(rows()).toHaveLength(5);
+    expect(Array.from(rows()[0].querySelectorAll('td'), (cell) => cell.dataset['label'])).toEqual(labels);
+    expect(root.querySelectorAll('th .sort-button')).toHaveLength(12);
+
+    const priceHeader = root.querySelectorAll<HTMLTableCellElement>('th')[1];
+    priceHeader.querySelector('button')!.click();
+    fixture.detectChanges();
+    expect(priceHeader.getAttribute('aria-sort')).toBe('ascending');
+    expect(rows()[0].textContent).toContain('SOL-USDC');
+    priceHeader.querySelector('button')!.click();
+    fixture.detectChanges();
+    expect(priceHeader.getAttribute('aria-sort')).toBe('descending');
+    expect(rows()[0].textContent).toContain('BTC-USDC');
+
+    const actions = rows()[0].querySelectorAll<HTMLButtonElement>('.actions button');
+    expect(actions[0].getAttribute('aria-expanded')).toBe('false');
+    actions[0].click();
+    fixture.detectChanges();
+    expect(actions[0].getAttribute('aria-expanded')).toBe('true');
+    expect(rows()[0].nextElementSibling?.textContent).toContain('TEST_REASON');
+    expect(rows()[0].nextElementSibling?.textContent).toContain('Fees unavailable');
+    actions[0].click();
+    fixture.detectChanges();
+    expect(root.querySelector('.details-row')).toBeNull();
+
+    Array.from(root.querySelectorAll<HTMLButtonElement>('.spot-filters button')).find((button) => button.textContent?.trim() === 'DOWNSIDE')!.click();
+    fixture.detectChanges();
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0].textContent).toContain('ETH-USDC');
+    rows()[0].querySelectorAll<HTMLButtonElement>('.actions button')[1].click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.selected?.symbol).toBe('ETH-USDC');
+    fixture.destroy();
+  });
+
   it('cycles ascending, descending, then clear sorting without mutating backend order', () => {
     const fixture = TestBed.createComponent(ScannerComponent);
     fixture.detectChanges();
