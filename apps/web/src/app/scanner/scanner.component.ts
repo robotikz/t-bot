@@ -3,7 +3,6 @@ import { ChangeDetectorRef, Component, DestroyRef, inject } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Subscription } from 'rxjs';
-import { MarketSelectionService } from '../market-selection.service';
 import { CoinAnalysisModalComponent } from './coin-analysis-modal.component';
 import { formatPrecisionPrice } from './price-formatter.utils';
 import { ScannerService, SpotGridOpportunity } from './scanner.service';
@@ -69,7 +68,6 @@ const ZONE_PRIORITY = ['LOW', 'MID', 'HIGH'] as const;
 })
 export class ScannerComponent {
   private readonly service = inject(ScannerService);
-  private readonly marketSelection = inject(MarketSelectionService);
   private readonly fb = inject(FormBuilder);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly destroyRef = inject(DestroyRef);
@@ -83,7 +81,7 @@ export class ScannerComponent {
     minTurnover: this.fb.control<number | null>(25000, [Validators.min(0)]),
     limit: this.fb.nonNullable.control(100, [Validators.required, Validators.min(1), Validators.max(500), Validators.pattern(/^[0-9]+$/)]),
   });
-  state: 'loading' | 'success' | 'empty' | 'error' | 'unsupported' = 'loading';
+  state: 'loading' | 'success' | 'empty' | 'error' = 'loading';
   opportunities: SpotGridOpportunity[] = [];
   generatedAt: string | null = null;
   total = 0;
@@ -107,34 +105,10 @@ export class ScannerComponent {
     this.hydratingSettings = false;
     const timer = setInterval(() => { this.now = Date.now(); this.cdr.markForCheck(); }, 30_000);
     this.destroyRef.onDestroy(() => clearInterval(timer));
-    this.marketSelection.marketType$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((marketType) => {
-      this.request?.unsubscribe();
-      this.request = undefined;
-      this.requestId += 1;
-      this.opportunities = [];
-      this.generatedAt = null;
-      this.total = 0;
-      this.warnings = [];
-      this.unresolved = null;
-      this.selected = null;
-      this.expanded.clear();
-      if (marketType === 'SPOT') this.scan(false);
-      else {
-        this.state = 'unsupported';
-        this.cdr.markForCheck();
-      }
-    });
-  }
-
-  get isSpotMarket(): boolean {
-    return this.marketSelection.marketType === 'SPOT';
+    this.scan(false);
   }
 
   scan(persist = true): void {
-    if (!this.isSpotMarket) {
-      this.state = 'unsupported';
-      return;
-    }
     if (this.form.invalid) return;
     this.request?.unsubscribe();
     const requestId = ++this.requestId;

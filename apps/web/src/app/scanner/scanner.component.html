@@ -2,22 +2,11 @@
   <header class="spot-header">
     <div>
       <p class="eyebrow">READ-ONLY MARKET ASSESSMENT</p>
-      <h1>@if (isSpotMarket) { Spot grid opportunities } @else { Scanner unavailable for USD UM X-Perps }</h1>
-      <p>
-        @if (isSpotMarket) {
-          OKX · USDC spot · 15 minute range.
-        }
-        @else {
-          The current Scanner view supports Spot Grid on USDC Spot only. Use Market Signals for USD UM X-Perps while X-Perps Scanner workflow is not yet available.
-        }
-      </p>
+      <h1>Spot grid opportunities</h1>
+      <p>OKX · USDC spot · 15 minute range.</p>
     </div>
     @if (generatedAt) { <p class="snapshot">Response generated <time>{{ generatedAt | date:'yyyy-MM-dd HH:mm:ss.SSS':'UTC' }} UTC</time></p> }
   </header>
-  @if (!isSpotMarket) {
-    <p class="spot-message warning" role="status">USD UM X-Perps Scanner workflow is not yet available. Spot Grid results are intentionally hidden in this mode.</p>
-  }
-  @if (isSpotMarket) {
   <form class="spot-controls" [formGroup]="form" (ngSubmit)="scan()">
     <label>Minimum 24h turnover <input type="number" min="0" formControlName="minTurnover"></label>
     <label>Limit <input type="number" min="1" max="500" step="1" formControlName="limit"></label>
@@ -96,5 +85,4 @@
   }
   @if (notice) { <p role="status">{{ notice }}</p> }
   @if (selected) { <app-coin-analysis-modal [opportunity]="selected" [assessmentAgeWarning]="assessmentAgeWarning(selected)" [analysisText]="analysisText" (close)="selected = null" (copy)="copy($event)" (notify)="notice = $event.message" /> }
-  }
 </section>

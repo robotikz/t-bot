@@ -347,37 +347,36 @@ describe('spot grid scanner', () => {
     fixture.destroy();
   });
 
-  it('does not call spot-grid endpoint in UM_XPERP mode and shows unavailable message', () => {
+  it('calls spot-grid endpoint even when persisted market is UM_XPERP', () => {
     localStorage.setItem('tbot.marketType', 'UM_XPERP');
     const fixture = TestBed.createComponent(ScannerComponent);
     fixture.detectChanges();
 
-    expect(api.getSpotGridOpportunities).not.toHaveBeenCalled();
-    expect(fixture.componentInstance.state).toBe('unsupported');
+    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 25000, limit: 100, duration: '12h' });
+    expect(fixture.componentInstance.state).toBe('success');
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
-    expect(text).toContain('Scanner unavailable for USD UM X-Perps');
-    expect(text).toContain('workflow is not yet available');
+    expect(text).toContain('Spot grid opportunities');
+    expect(text).not.toContain('Scanner unavailable for USD UM X-Perps');
     fixture.destroy();
   });
 
-  it('switches between UM_XPERP and SPOT predictably without mixing spot results into UM_XPERP mode', () => {
-    localStorage.setItem('tbot.marketType', 'UM_XPERP');
+  it('is unaffected when Market Signals market selection changes at runtime', () => {
     const fixture = TestBed.createComponent(ScannerComponent);
     const market = TestBed.inject(MarketSelectionService);
     fixture.detectChanges();
 
-    expect(api.getSpotGridOpportunities).not.toHaveBeenCalled();
-    expect(fixture.componentInstance.state).toBe('unsupported');
-
-    market.setMarketType('SPOT');
-    expect(api.getSpotGridOpportunities).toHaveBeenCalledWith({ minTurnover: 25000, limit: 100, duration: '12h' });
-    expect(fixture.componentInstance.state).toBe('success');
-    expect(fixture.componentInstance.opportunities.length).toBeGreaterThan(0);
+    expect(api.getSpotGridOpportunities).toHaveBeenCalledTimes(1);
+    const initialOpportunities = fixture.componentInstance.opportunities;
+    const initialGeneratedAt = fixture.componentInstance.generatedAt;
+    const initialState = fixture.componentInstance.state;
 
     market.setMarketType('UM_XPERP');
-    expect(fixture.componentInstance.state).toBe('unsupported');
-    expect(fixture.componentInstance.opportunities).toEqual([]);
-    expect(fixture.componentInstance.generatedAt).toBeNull();
+    market.setMarketType('SPOT');
+
+    expect(api.getSpotGridOpportunities).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.state).toBe(initialState);
+    expect(fixture.componentInstance.opportunities).toBe(initialOpportunities);
+    expect(fixture.componentInstance.generatedAt).toBe(initialGeneratedAt);
     fixture.destroy();
   });
 });
