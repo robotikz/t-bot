@@ -75,8 +75,8 @@ describe('DashboardComponent', () => {
     expect(intervalSelector.value).toBe('30');
     expect(text).toContain('OKX Momentum Signals');
     const modeOptions = Array.from(fixture.nativeElement.querySelectorAll('select[aria-label="Signal mode"] option') as NodeListOf<HTMLOptionElement>);
-    expect(modeOptions.map((option) => option.textContent?.trim())).toEqual(['Momentum Signals', 'Scalping Signals']);
-    expect(modeOptions.map((option) => option.value)).toEqual(['PUMP_DUMP', 'SCALPING']);
+    expect(modeOptions.map((option) => option.textContent?.trim())).toEqual(['Momentum Signals', 'Scalping Signals', 'Combined Signals']);
+    expect(modeOptions.map((option) => option.value)).toEqual(['PUMP_DUMP', 'SCALPING', 'COMBINED']);
     expect(text).toContain('Backend status: OK');
     expect(text).toContain('CONNECTED');
     expect(text).toContain('42');
@@ -965,5 +965,106 @@ describe('DashboardComponent', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('renders combined agreement and conflict rows', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+    http.expectOne('/api/health').flush({ status: 'ok' });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
+    http.expectOne((req) => req.url === '/api/okx/signals').flush({ data: [] });
+    http.expectOne((req) => req.url === '/api/okx/activity').flush({ data: { events: [] } });
+
+    fixture.componentInstance.setSignalMode('COMBINED');
+    fixture.detectChanges();
+
+    const momentum = http.expectOne((req) => req.url === '/api/okx/signals' && req.params.get('marketType') === 'SPOT' && req.params.get('status') === 'ALL');
+    const scalping = http.expectOne((req) => req.url === '/api/okx/scalping-signals' && req.params.get('marketType') === 'SPOT');
+    momentum.flush({ data: [
+      { type: 'PUMP', status: 'CONFIRMED', instrument: 'BTC-USDC', timestamp: 1700000000000, expiresAt: 1700000060000, turnover: 1000, volumeRatio: 2, priceChangePercent: 1.1, windowSeconds: 5, marketType: 'SPOT' },
+      { type: 'DUMP', status: 'WATCH', instrument: 'ETH-USDC', timestamp: 1700000001000, expiresAt: 1700000061000, turnover: 900, volumeRatio: 1.9, priceChangePercent: -0.8, windowSeconds: 5, marketType: 'SPOT' },
+    ] });
+    scalping.flush({ data: [
+      { instrument: 'BTC-USDC', marketType: 'SPOT', direction: 'LONG', score: 88, level: 'CONFIRMED', priceChangePercent: 0.6, relativeVolume: 2.2, delta: 0.41, cvdDirection: 'UP', spreadPercent: 0.02, coveragePercent: 93, timestamp: 1700000002000, turnoverEstimated: false },
+      { instrument: 'ETH-USDC', marketType: 'SPOT', direction: 'LONG', score: 76, level: 'SETUP', priceChangePercent: 0.4, relativeVolume: 1.6, delta: 0.25, cvdDirection: 'UP', spreadPercent: 0.03, coveragePercent: 91, timestamp: 1700000003000, turnoverEstimated: false },
+    ] });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('OKX Combined Signals');
+    const rows = fixture.nativeElement.querySelectorAll('.alerts-panel tbody tr') as NodeListOf<HTMLTableRowElement>;
+    expect(rows.length).toBe(2);
+    expect(Array.from(rows, (row) => row.cells[0].textContent?.trim())).toEqual(['ETH-USDC', 'BTC-USDC']);
+    expect(Array.from(rows, (row) => row.cells[7].textContent?.trim())).toEqual(['CONFLICT', 'AGREEMENT']);
+    fixture.destroy();
+    http.verify();
+  });
+
+  it('renders momentum-only, scalping-only, market isolation, and expired-safe combined rows', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+    http.expectOne('/api/health').flush({ status: 'ok' });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
+    http.expectOne((req) => req.url === '/api/okx/signals').flush({ data: [] });
+    http.expectOne((req) => req.url === '/api/okx/activity').flush({ data: { events: [] } });
+
+    fixture.componentInstance.setSignalMode('COMBINED');
+    fixture.detectChanges();
+
+    http.expectOne((req) => req.url === '/api/okx/signals' && req.params.get('status') === 'ALL').flush({ data: [
+      { type: 'PUMP', status: 'CONFIRMED', instrument: 'MOM-ONLY', timestamp: 1700000000001, expiresAt: 1700000060001, turnover: 700, volumeRatio: 1.7, priceChangePercent: 0.5, windowSeconds: 5, marketType: 'SPOT' },
+      { type: 'PUMP', status: 'EXPIRED', instrument: 'EXPIRED-MOM', timestamp: 1700000000002, expiresAt: 1700000001000, turnover: 800, volumeRatio: 1.8, priceChangePercent: 0.7, windowSeconds: 5, marketType: 'SPOT' },
+      { type: 'DUMP', status: 'CONFIRMED', instrument: 'PERP-MOM', timestamp: 1700000000003, expiresAt: 1700000060003, turnover: 900, volumeRatio: 1.9, priceChangePercent: -1.2, windowSeconds: 5, marketType: 'UM_XPERP' },
+    ] });
+    http.expectOne((req) => req.url === '/api/okx/scalping-signals').flush({ data: [
+      { instrument: 'SCALP-ONLY', marketType: 'SPOT', direction: 'BUY', score: 52, level: 'WATCH', priceChangePercent: 0.2, relativeVolume: 1.2, delta: 0.1, cvdDirection: 'UP', spreadPercent: 0.02, coveragePercent: 83, timestamp: 1700000002000, turnoverEstimated: false },
+      { instrument: 'EXPIRED-MOM', marketType: 'SPOT', direction: 'LONG', score: 79, level: 'CONFIRMED', priceChangePercent: 0.8, relativeVolume: 2.1, delta: 0.4, cvdDirection: 'UP', spreadPercent: 0.01, coveragePercent: 95, timestamp: 1700000003000, turnoverEstimated: false },
+      { instrument: 'PERP-MOM', marketType: 'UM_XPERP', direction: 'SHORT', score: 81, level: 'CONFIRMED', priceChangePercent: -0.9, relativeVolume: 2.3, delta: -0.31, cvdDirection: 'DOWN', spreadPercent: 0.03, coveragePercent: 92, timestamp: 1700000004000, turnoverEstimated: true },
+    ] });
+    fixture.detectChanges();
+
+    const rows = fixture.nativeElement.querySelectorAll('.alerts-panel tbody tr') as NodeListOf<HTMLTableRowElement>;
+    expect(Array.from(rows, (row) => row.cells[0].textContent?.trim())).toEqual(['EXPIRED-MOM', 'SCALP-ONLY', 'MOM-ONLY']);
+    expect(Array.from(rows, (row) => row.cells[7].textContent?.trim())).toEqual(['SCALPING ONLY', 'SCALPING ONLY', 'MOMENTUM ONLY']);
+    expect(fixture.nativeElement.textContent).not.toContain('PERP-MOM');
+    fixture.destroy();
+    http.verify();
+  });
+
+  it('shows empty combined results safely', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DashboardComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.detectChanges();
+    http.expectOne('/api/health').flush({ status: 'ok' });
+    completeInitialAutomaticScan(http);
+    fixture.componentInstance.stopAutomaticScan();
+    http.expectOne((req) => req.url === '/api/okx/signals').flush({ data: [] });
+    http.expectOne((req) => req.url === '/api/okx/activity').flush({ data: { events: [] } });
+
+    fixture.componentInstance.setSignalMode('COMBINED');
+    fixture.detectChanges();
+
+    http.expectOne((req) => req.url === '/api/okx/signals' && req.params.get('status') === 'ALL').flush({ data: [] });
+    http.expectOne((req) => req.url === '/api/okx/scalping-signals').flush({ data: [] });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('No combined signals available.');
+    fixture.destroy();
+    http.verify();
   });
 });

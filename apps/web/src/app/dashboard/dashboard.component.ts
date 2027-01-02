@@ -31,8 +31,21 @@ interface DashboardPumpDumpAlert {
   source: 'Live Scanner' | 'Manual Scanner';
 }
 
-type SignalMode = 'PUMP_DUMP' | 'SCALPING';
+type SignalMode = 'PUMP_DUMP' | 'SCALPING' | 'COMBINED';
 type MomentumSignalStatusFilter = 'ACTIVE' | 'WATCH' | 'CONFIRMED' | 'EXPIRED' | 'ALL';
+
+type CombinedAgreement = 'AGREEMENT' | 'CONFLICT' | 'MOMENTUM ONLY' | 'SCALPING ONLY';
+
+interface CombinedSignalRow {
+  instrument: string;
+  marketType: MarketType;
+  momentumDirection: OkxSignal['type'] | null;
+  scalpingDirection: ScalpingSignal['direction'] | null;
+  scalpingScore: number | null;
+  momentumStatus: OkxSignal['status'] | null;
+  timestamp: number | null;
+  agreement: CombinedAgreement;
+}
 
 interface ScalpingSignal {
   instrument: string;
@@ -259,17 +272,18 @@ interface OkxActivityPayload {
       </details>
 
       <details class="dashboard-panel" #alertsPanel [open]="alertsPanelOpen" (toggle)="savePanelState('alerts', alertsPanel.open)">
-        <summary><h2>OKX {{ signalMode === 'PUMP_DUMP' ? 'Momentum Signals' : 'Scalping Signals' }}</h2></summary>
+        <summary><h2>OKX {{ signalMode === 'PUMP_DUMP' ? 'Momentum Signals' : signalMode === 'SCALPING' ? 'Scalping Signals' : 'Combined Signals' }}</h2></summary>
         <div class="panel-content alerts-panel">
 
       <label>Mode
         <select class="mini-btn" aria-label="Signal mode" [value]="signalMode" (change)="setSignalMode($any($event.target).value)">
           <option value="PUMP_DUMP">Momentum Signals</option>
           <option value="SCALPING">Scalping Signals</option>
+          <option value="COMBINED">Combined Signals</option>
         </select>
       </label>
 
-      <ng-container *ngIf="signalMode === 'PUMP_DUMP'; else scalpingPanel">
+      <ng-container *ngIf="signalMode === 'PUMP_DUMP'; else nonMomentumPanel">
       <p class="signal-disclaimer">Statuses indicate scanner lifecycle only, not guaranteed trade entries.</p>
       <label>Status
         <select class="mini-btn" aria-label="Momentum signal status" [value]="momentumStatusFilter" (change)="setMomentumStatusFilter($any($event.target).value)">
@@ -318,33 +332,62 @@ interface OkxActivityPayload {
       </div>
       </ng-container>
 
-      <ng-template #scalpingPanel>
-        <p *ngIf="signalsLoading">Loading scalping signals…</p>
-        <p *ngIf="signalsError" class="error">Failed to load OKX scalping signals. Retrying…</p>
-        <p *ngIf="!signalsLoading && !signalsError && scalpingSignals.length === 0">No scalping signals available.</p>
-        <div *ngIf="scalpingSignals.length > 0" class="table-wrap" role="region" aria-label="Scalping signals table, horizontally scrollable" tabindex="0">
+      <ng-template #nonMomentumPanel>
+        <ng-container *ngIf="signalMode === 'SCALPING'; else combinedPanel">
+          <p *ngIf="signalsLoading">Loading scalping signals…</p>
+          <p *ngIf="signalsError" class="error">Failed to load OKX scalping signals. Retrying…</p>
+          <p *ngIf="!signalsLoading && !signalsError && scalpingSignals.length === 0">No scalping signals available.</p>
+          <div *ngIf="scalpingSignals.length > 0" class="table-wrap" role="region" aria-label="Scalping signals table, horizontally scrollable" tabindex="0">
+            <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
+            <table>
+              <thead><tr>
+                <th>Timestamp</th><th>Instrument</th><th>Market</th><th>Direction</th><th>Score</th><th>Level</th>
+                <th>Price Change %</th><th>Relative Volume</th><th>Delta (ratio)</th><th>CVD Direction</th>
+                <th>Spread %</th><th>Coverage %</th><th>Turnover Estimate</th>
+              </tr></thead>
+              <tbody>
+                <tr *ngFor="let signal of scalpingSignals">
+                  <td>{{ formatScalpingTimestamp(signal.timestamp) }}</td>
+                  <td>{{ signal.instrument || 'NA' }}</td><td>{{ signal.marketType || 'NA' }}</td>
+                  <td>{{ signal.direction || 'NA' }}</td><td>{{ formatScalpingNumber(signal.score) }}</td>
+                  <td>{{ signal.level || 'NA' }}</td><td>{{ formatScalpingNumber(signal.priceChangePercent) }}</td>
+                  <td>{{ formatScalpingNumber(signal.relativeVolume) }}</td><td>{{ formatScalpingNumber(signal.delta) }}</td>
+                  <td>{{ signal.cvdDirection || 'NA' }}</td><td>{{ formatScalpingNumber(signal.spreadPercent) }}</td>
+                  <td>{{ formatScalpingNumber(signal.coveragePercent) }}</td>
+                  <td>{{ signal.turnoverEstimated === true ? 'Estimated' : signal.turnoverEstimated === false ? 'Not estimated' : 'NA' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p *ngIf="hasEstimatedTurnover">Estimated turnover: turnover used for these signals is an estimate, not a directly measured value.</p>
+        </ng-container>
+      </ng-template>
+
+      <ng-template #combinedPanel>
+        <p *ngIf="signalsLoading">Loading combined signals…</p>
+        <p *ngIf="signalsError" class="error">Failed to load OKX combined signals. Retrying…</p>
+        <p *ngIf="!signalsLoading && !signalsError && combinedSignals.length === 0">No combined signals available.</p>
+        <div *ngIf="combinedSignals.length > 0" class="table-wrap" role="region" aria-label="Combined signals table, horizontally scrollable" tabindex="0">
           <p class="table-scroll-hint">Swipe horizontally to see all columns.</p>
           <table>
             <thead><tr>
-              <th>Timestamp</th><th>Instrument</th><th>Market</th><th>Direction</th><th>Score</th><th>Level</th>
-              <th>Price Change %</th><th>Relative Volume</th><th>Delta (ratio)</th><th>CVD Direction</th>
-              <th>Spread %</th><th>Coverage %</th><th>Turnover Estimate</th>
+              <th>Instrument</th><th>Market Type</th><th>Momentum Direction</th><th>Scalping Direction</th>
+              <th>Scalping Score</th><th>Momentum Status</th><th>Timestamp</th><th>Agreement</th>
             </tr></thead>
             <tbody>
-              <tr *ngFor="let signal of scalpingSignals">
+              <tr *ngFor="let signal of combinedSignals">
+                <td>{{ signal.instrument }}</td>
+                <td>{{ signal.marketType }}</td>
+                <td>{{ signal.momentumDirection ?? 'NA' }}</td>
+                <td>{{ signal.scalpingDirection ?? 'NA' }}</td>
+                <td>{{ formatScalpingNumber(signal.scalpingScore) }}</td>
+                <td>{{ signal.momentumStatus ?? 'NA' }}</td>
                 <td>{{ formatScalpingTimestamp(signal.timestamp) }}</td>
-                <td>{{ signal.instrument || 'NA' }}</td><td>{{ signal.marketType || 'NA' }}</td>
-                <td>{{ signal.direction || 'NA' }}</td><td>{{ formatScalpingNumber(signal.score) }}</td>
-                <td>{{ signal.level || 'NA' }}</td><td>{{ formatScalpingNumber(signal.priceChangePercent) }}</td>
-                <td>{{ formatScalpingNumber(signal.relativeVolume) }}</td><td>{{ formatScalpingNumber(signal.delta) }}</td>
-                <td>{{ signal.cvdDirection || 'NA' }}</td><td>{{ formatScalpingNumber(signal.spreadPercent) }}</td>
-                <td>{{ formatScalpingNumber(signal.coveragePercent) }}</td>
-                <td>{{ signal.turnoverEstimated === true ? 'Estimated' : signal.turnoverEstimated === false ? 'Not estimated' : 'NA' }}</td>
+                <td><span class="combined-agreement" [ngClass]="combinedAgreementClass(signal.agreement)">{{ signal.agreement }}</span></td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p *ngIf="hasEstimatedTurnover">Estimated turnover: turnover used for these signals is an estimate, not a directly measured value.</p>
       </ng-template>
         </div>
       </details>
@@ -478,6 +521,23 @@ interface OkxActivityPayload {
 
       .signal-status-expired {
         color: #6b7280;
+      }
+
+      .combined-agreement {
+        font-weight: 700;
+      }
+
+      .combined-agreement-agreement {
+        color: #1d8f3a;
+      }
+
+      .combined-agreement-conflict {
+        color: #b91c1c;
+      }
+
+      .combined-agreement-momentum-only,
+      .combined-agreement-scalping-only {
+        color: var(--app-muted);
       }
 
       .table-wrap {
@@ -747,6 +807,43 @@ export class DashboardComponent implements OnInit, OnDestroy {
       .sort((a, b) => b.timestamp - a.timestamp);
   }
   get hasEstimatedTurnover(): boolean { return this.scalpingSignals.some((signal) => signal.turnoverEstimated === true); }
+  get combinedSignals(): CombinedSignalRow[] {
+    const momentumByKey = new Map<string, OkxSignal>();
+    const scalpingByKey = new Map<string, ScalpingSignal>();
+
+    for (const signal of this.signals) {
+      const marketType = signal.marketType ?? this.selectedMarketType;
+      if (marketType !== this.selectedMarketType) continue;
+      momentumByKey.set(this.signalKey(marketType, signal.instrument), signal);
+    }
+    for (const signal of this.scalpingSignals) {
+      if (signal.marketType !== this.selectedMarketType) continue;
+      scalpingByKey.set(this.signalKey(signal.marketType, signal.instrument), signal);
+    }
+
+    const keys = new Set<string>([...momentumByKey.keys(), ...scalpingByKey.keys()]);
+    const rows: CombinedSignalRow[] = [];
+    for (const key of keys) {
+      const momentum = momentumByKey.get(key);
+      const scalping = scalpingByKey.get(key);
+      rows.push({
+        instrument: momentum?.instrument ?? scalping?.instrument ?? 'NA',
+        marketType: momentum?.marketType ?? scalping?.marketType ?? this.selectedMarketType,
+        momentumDirection: momentum?.type ?? null,
+        scalpingDirection: scalping?.direction ?? null,
+        scalpingScore: Number.isFinite(scalping?.score) ? scalping!.score : null,
+        momentumStatus: momentum?.status ?? null,
+        timestamp: this.selectCombinedTimestamp(momentum?.timestamp, scalping?.timestamp),
+        agreement: this.resolveCombinedAgreement(momentum, scalping),
+      });
+    }
+
+    return rows.sort((a, b) => {
+      const aTimestamp = typeof a.timestamp === 'number' && Number.isFinite(a.timestamp) ? a.timestamp : -Infinity;
+      const bTimestamp = typeof b.timestamp === 'number' && Number.isFinite(b.timestamp) ? b.timestamp : -Infinity;
+      return bTimestamp - aTimestamp;
+    });
+  }
   get manualScanPercent(): number {
     return this.manualScanTotal > 0 ? Math.floor((this.manualScanScanned / this.manualScanTotal) * 100) : 0;
   }
@@ -756,7 +853,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   setSignalMode(mode: string): void {
-    if ((mode === 'PUMP_DUMP' || mode === 'SCALPING') && mode !== this.signalMode) this.signalModeSelection.next(mode);
+    if ((mode === 'PUMP_DUMP' || mode === 'SCALPING' || mode === 'COMBINED') && mode !== this.signalMode) this.signalModeSelection.next(mode);
   }
 
   setMomentumStatusFilter(filter: string): void {
@@ -774,39 +871,80 @@ export class DashboardComponent implements OnInit, OnDestroy {
         this.signals = [];
         this.scalpingSignals = [];
         this.signalsError = false;
-        this.signalsLoading = mode === 'SCALPING';
+        this.signalsLoading = mode === 'SCALPING' || mode === 'COMBINED';
         this.changeDetector.markForCheck();
-        let params = new HttpParams().set('marketType', marketType);
+        let momentumParams = new HttpParams().set('marketType', marketType);
         if (mode === 'PUMP_DUMP') {
           const status = momentumStatusFilter === 'ACTIVE' ? undefined : momentumStatusFilter;
-          if (status) params = params.set('status', status);
+          if (status) momentumParams = momentumParams.set('status', status);
         }
-        const url = mode === 'SCALPING' ? '/api/okx/scalping-signals' : '/api/okx/signals';
+        if (mode === 'COMBINED') momentumParams = momentumParams.set('status', 'ALL');
+        const scalpingParams = new HttpParams().set('marketType', marketType);
         return interval(2000).pipe(
           startWith(0),
-          switchMap(() => this.http.get<ApiEnvelope<OkxSignal[] | ScalpingSignal[]>>(url, { params }).pipe(
-            map((response) => ({ response, mode, marketType })),
-            catchError(() => {
+          switchMap(() => {
+            if (mode === 'COMBINED') {
+              return combineLatest([
+                this.http.get<ApiEnvelope<OkxSignal[]>>('/api/okx/signals', { params: momentumParams }),
+                this.http.get<ApiEnvelope<ScalpingSignal[]>>('/api/okx/scalping-signals', { params: scalpingParams }),
+              ]).pipe(
+                map(([momentumResponse, scalpingResponse]) => ({ response: { momentumResponse, scalpingResponse }, mode, marketType })),
+                catchError(() => {
+                  this.signalsError = true;
+                  this.signalsLoading = false;
+                  this.scalpingSignals = [];
+                  this.signals = [];
+                  this.changeDetector.markForCheck();
+                  return EMPTY;
+                }),
+              );
+            }
+
+            return this.http.get<ApiEnvelope<OkxSignal[] | ScalpingSignal[]>>(mode === 'SCALPING' ? '/api/okx/scalping-signals' : '/api/okx/signals', {
+              params: mode === 'SCALPING' ? scalpingParams : momentumParams,
+            }).pipe(
+              map((response) => ({ response, mode, marketType })),
+              catchError(() => {
               this.signalsError = true;
               this.signalsLoading = false;
-              if (mode === 'SCALPING') this.scalpingSignals = [];
+              if (mode === 'PUMP_DUMP') this.signals = [];
+              else {
+                this.scalpingSignals = [];
+              }
               this.changeDetector.markForCheck();
               return EMPTY;
-            }),
-          )),
+              }),
+            );
+          }),
         );
       }))
       .subscribe(({ response, mode, marketType }) => {
-        const payload = this.unwrapData<(OkxSignal | ScalpingSignal)[] | ApiEnvelope<(OkxSignal | ScalpingSignal)[]>>(response);
-        const list = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
-        if (mode === 'SCALPING') this.scalpingSignals = (list as ScalpingSignal[]).filter((signal) => signal.marketType === marketType);
-        else this.signals = (list as OkxSignal[])
-          .filter((signal) => signal.marketType === marketType)
-          .map((signal) => ({
-            ...signal,
-            status: signal.status ?? 'CONFIRMED',
-            expiresAt: Number.isFinite(signal.expiresAt) ? signal.expiresAt : signal.timestamp + 60_000,
-          }));
+        if (mode === 'COMBINED') {
+          const envelope = response as { momentumResponse?: unknown; scalpingResponse?: unknown };
+          const momentumPayload = this.unwrapData<OkxSignal[] | ApiEnvelope<OkxSignal[]>>(envelope.momentumResponse);
+          const scalpingPayload = this.unwrapData<ScalpingSignal[] | ApiEnvelope<ScalpingSignal[]>>(envelope.scalpingResponse);
+          const momentumList = Array.isArray(momentumPayload) ? momentumPayload : Array.isArray(momentumPayload?.data) ? momentumPayload.data : [];
+          const scalpingList = Array.isArray(scalpingPayload) ? scalpingPayload : Array.isArray(scalpingPayload?.data) ? scalpingPayload.data : [];
+          this.signals = (momentumList as OkxSignal[])
+            .filter((signal) => signal.marketType === marketType)
+            .map((signal) => ({
+              ...signal,
+              status: signal.status ?? 'CONFIRMED',
+              expiresAt: Number.isFinite(signal.expiresAt) ? signal.expiresAt : signal.timestamp + 60_000,
+            }));
+          this.scalpingSignals = (scalpingList as ScalpingSignal[]).filter((signal) => signal.marketType === marketType);
+        } else {
+          const payload = this.unwrapData<(OkxSignal | ScalpingSignal)[] | ApiEnvelope<(OkxSignal | ScalpingSignal)[]>>(response);
+          const list = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
+          if (mode === 'SCALPING') this.scalpingSignals = (list as ScalpingSignal[]).filter((signal) => signal.marketType === marketType);
+          else this.signals = (list as OkxSignal[])
+            .filter((signal) => signal.marketType === marketType)
+            .map((signal) => ({
+              ...signal,
+              status: signal.status ?? 'CONFIRMED',
+              expiresAt: Number.isFinite(signal.expiresAt) ? signal.expiresAt : signal.timestamp + 60_000,
+            }));
+        }
         this.signalsError = false;
         this.signalsLoading = false;
         this.changeDetector.markForCheck();
@@ -1262,6 +1400,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
     return typeof timestamp === 'number' && Number.isFinite(new Date(timestamp).getTime()) ? this.formatTimestamp(timestamp) : 'NA';
   }
 
+  combinedAgreementClass(agreement: CombinedAgreement): string {
+    if (agreement === 'AGREEMENT') return 'combined-agreement-agreement';
+    if (agreement === 'CONFLICT') return 'combined-agreement-conflict';
+    if (agreement === 'MOMENTUM ONLY') return 'combined-agreement-momentum-only';
+    return 'combined-agreement-scalping-only';
+  }
+
   private unwrapData<T>(response: unknown): T | null {
     if (!response || typeof response !== 'object') return null;
     const root = response as { data?: unknown };
@@ -1283,5 +1428,29 @@ export class DashboardComponent implements OnInit, OnDestroy {
     if (this.momentumStatusFilter === 'ACTIVE') return status === 'WATCH' || status === 'CONFIRMED';
     if (source === 'Manual Scanner' && this.momentumStatusFilter === 'EXPIRED') return false;
     return status === this.momentumStatusFilter;
+  }
+
+  private signalKey(marketType: MarketType, instrument: string): string {
+    return `${marketType}|${instrument.trim().toUpperCase()}`;
+  }
+
+  private resolveCombinedAgreement(momentum?: OkxSignal, scalping?: ScalpingSignal): CombinedAgreement {
+    if (!momentum) return 'SCALPING ONLY';
+    if (!scalping) return 'MOMENTUM ONLY';
+    if (momentum.status === 'EXPIRED') return 'SCALPING ONLY';
+    if (momentum.type === 'PUMP' && (scalping.direction === 'LONG' || scalping.direction === 'BUY')) return 'AGREEMENT';
+    if (momentum.type === 'DUMP' && scalping.direction === 'SHORT') return 'AGREEMENT';
+    if (momentum.type === 'PUMP' && scalping.direction === 'SHORT') return 'CONFLICT';
+    if (momentum.type === 'DUMP' && (scalping.direction === 'LONG' || scalping.direction === 'BUY')) return 'CONFLICT';
+    return 'CONFLICT';
+  }
+
+  private selectCombinedTimestamp(momentumTimestamp?: number, scalpingTimestamp?: number): number | null {
+    const momentumValid = typeof momentumTimestamp === 'number' && Number.isFinite(momentumTimestamp);
+    const scalpingValid = typeof scalpingTimestamp === 'number' && Number.isFinite(scalpingTimestamp);
+    if (momentumValid && scalpingValid) return Math.max(momentumTimestamp, scalpingTimestamp);
+    if (momentumValid) return momentumTimestamp;
+    if (scalpingValid) return scalpingTimestamp;
+    return null;
   }
 }
